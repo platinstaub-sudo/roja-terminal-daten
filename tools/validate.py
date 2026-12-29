@@ -73,13 +73,40 @@ def main() -> int:
         if price:
             bar_dev.append(abs(h["c"][-1] / 100.0 - price) / price)
 
+    # News-Block prüfen
+    SEV = {"hoch", "mittel", "niedrig"}
+    DIR = {"negativ", "positiv", "neutral"}
+    n_news_syms = n_news_high = 0
+    for key, r in syms.items():
+        if "newsCount" in r and not isinstance(r["newsCount"], int):
+            problems.append(f"{key}: newsCount kein Int")
+        for n in r.get("news") or []:
+            if not isinstance(n.get("t"), int):
+                problems.append(f"{key}: news.t kein Int")
+            if n.get("schwere") not in SEV:
+                problems.append(f"{key}: news.schwere unzulässig {n.get('schwere')!r}")
+            if n.get("richtung") not in DIR:
+                problems.append(f"{key}: news.richtung unzulässig {n.get('richtung')!r}")
+            for f in ("titel", "quelle", "url", "kategorie"):
+                if f not in n or not isinstance(n[f], str):
+                    problems.append(f"{key}: news.{f} fehlt")
+        if r.get("news"):
+            if len(r["news"]) > 5:
+                problems.append(f"{key}: mehr als 5 news-Einträge")
+            if len(r["news"]) > r.get("newsCount", 0):
+                problems.append(f"{key}: news länger als newsCount")
+            n_news_syms += 1
+            if any(n.get("schwere") == "hoch" for n in r["news"]):
+                n_news_high += 1
+    print(f"News: {n_news_syms} Symbole mit Meldungen, davon {n_news_high} mit Schwere hoch")
     # Abdeckung nach Markt
     by_market = {}
     for it in uni:
         r = syms[it["yahooSymbol"]]
         m = it["market"]
         d = by_market.setdefault(m, {"n": 0, "hist": 0, "target": 0, "ratings": 0,
-                                     "estimates": 0, "earningsDate": 0, "divYield": 0})
+                                     "estimates": 0, "earningsDate": 0, "divYield": 0,
+                                     "news": 0, "newsHigh": 0, "newsCount": 0})
         d["n"] += 1
         d["hist"] += 1 if "history" in r else 0
         d["target"] += 1 if "targetPrice" in r else 0
@@ -87,6 +114,9 @@ def main() -> int:
         d["estimates"] += 1 if "estimates" in r else 0
         d["earningsDate"] += 1 if "earningsDate" in r else 0
         d["divYield"] += 1 if "dividendYieldPct" in r else 0
+        d["news"] += 1 if r.get("news") else 0
+        d["newsHigh"] += 1 if any(n.get("schwere") == "hoch" for n in (r.get("news") or [])) else 0
+        d["newsCount"] += r.get("newsCount", 0)
 
     print(f"Datei: {path}")
     print(f"Größe: {os.path.getsize(path)/1024/1024:.2f} MB · Stand: {data['generatedAt']} · "
