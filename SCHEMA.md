@@ -26,7 +26,7 @@ Live-Verbindung.
   "source": "Yahoo Finance (v8 chart, v10 quoteSummary; inoffiziell, verzögert); Stooq nur als Chart-Fallback",
   "universe": { "count": 558, "retrieved": "2026-12-26" },
   "format": { ... },                         // Kurzbeschreibung der Kodierung
-  "history": { "barsFull": 250, "barsCompact": 110, "fullRule": "dax_multi" },
+  "history": { "barsFull": 250, "barsCompact": 110, "fullRule": "all" },
   "counts": { "symbols": 558, "withHistory": 558, ... },
   "symbols": {
     "ADS.DE": { ... },                       // Schlüssel = yahooSymbol
@@ -70,7 +70,7 @@ Spaltenarrays statt Objekten je Tag, aufsteigend nach Datum, **unbereinigt
 
 | Feld | Typ | Bedeutung |
 |---|---|---|
-| `n` | int | Anzahl Balken: 250 für DAX-Werte und Titel in zwei Indizes (S&P 500 + Nasdaq-100), sonst 110 |
+| `n` | int | Anzahl Balken: 250 Handelstage für alle Symbole (seit 29.12.2026; `fullRule: all`), mindestens so viele wie Yahoo liefert |
 | `fromDay`, `toDay` | int | erster/letzter Tag als **epochDay** (Tage seit 1970-01-01, Datum in Börsenzeitzone) |
 | `t` | int[] | **Tagesabstände**: `t[0] = 0`, `t[i]` = Tage seit dem vorherigen Balken. Tag i = `fromDay` + Summe `t[0..i]` |
 | `o`, `h`, `l`, `c` | int[] | Open/High/Low/Close **in Cent** der Währung `currency`: Kurs = Wert / 100 |
@@ -235,9 +235,8 @@ fehlen sie nur für dieses Symbol; alle anderen Symbole sind davon unberührt.
 
 - **558 von 558 Symbolen** mit Kurshistorie, Kurs und Fundamentaldaten;
   0 Symbole mit Fehlereintrag.
-- Historie: 125 Symbole mit 250 Handelstagen (DAX + Titel in zwei Indizes),
-  433 mit 110 Handelstagen. Für SMA 200 bei den 433 bleibt der normale
-  Yahoo-Abruf der App nötig.
+- Historie: 250 Handelstage für alle 558 Symbole (seit 29.12.2026, `fullRule: all`);
+  damit reicht die Datei auch für SMA 200. Dateigröße dadurch 5,3 MB.
 - Kursziel: 554 von 558 (ohne: ERIE, FOX, L, NWS).
 - EPS-Schätzungen/Revisionen: 556; Quartalstermin: 557 (ohne ANT).
 - Rating-Änderungen: 514 von 558 – bei US-Werten 503 von 518, bei DAX-Werten
