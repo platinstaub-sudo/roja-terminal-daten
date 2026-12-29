@@ -3,9 +3,10 @@
 (c) by Roja 2026
 
 Marktdaten-Datei für die Android-App **Roja-Terminal**:
-Kurse/OHLC, Fundamentaldaten, Analysten-Kursziele, Analysten-Revisionen und
-Quartalstermine für die 558 Symbole aus dem App-Universum (S&P 500,
-Nasdaq-100, DAX). Die Datei wird **fünfmal täglich** neu erzeugt.
+Kurse/OHLC, Fundamentaldaten, Analysten-Kursziele, Analysten-Revisionen,
+Quartalstermine und – neu – ein auf ernste Ereignisse gefilterter News-Block
+für die 558 Symbole aus dem App-Universum (S&P 500, Nasdaq-100, DAX). Die
+Datei wird **fünfmal täglich** neu erzeugt.
 
 **Feste URL für die App (Branch `daten`, verschlüsselt):**
 
@@ -69,9 +70,39 @@ Die Datei auf Branch `daten` ist das verschlüsselte JSON, Byte für Byte:
 | Analysten | `targetPrice`, `targetMedian`, `targetHigh`, `targetLow`, `analystCount`, `recommendationKey`, `recommendationMean`, `strongBuy` … `strongSell` |
 | Revisionen | `upgrades30d`, `downgrades30d`, `upgrades90d`, `downgrades90d`, `ratings[]` (letzte 5 Änderungen, 60 Tage), `estimates` (EPS-Schätzung, Wachstum, `epsTrend`, `revUp30`/`revDown30` … je Zeitraum `0q`, `+1q`, `0y`, `+1y`) |
 | Quartalstermin | `earningsDate`, `earningsDateEnd`, `earningsDateIsEstimate` |
+| News | `newsCount` (alle Schlagzeilen der letzten 48 h), `news[]` mit max. 5 relevanten Meldungen: `t`, `titel`, `quelle`, `url`, `kategorie`, `schwere` (`hoch`/`mittel`/`niedrig`), `richtung` (`negativ`/`positiv`/`neutral`) |
 
 Vollständiges Schema mit Typen, Einheiten und Kotlin-Dekodierbeispiel:
 [SCHEMA.md](SCHEMA.md).
+
+### News-Block
+
+Jeder Lauf holt für **alle 558 Symbole** die Schlagzeilen der letzten
+**48 Stunden** und filtert sie auf ernste Ereignisse: Gewinnwarnung, Prognose
+gesenkt, Umsatz-/Gewinneinbruch, Verlustwarnung, Rücktritt von CEO/CFO,
+Bilanzskandal/Betrugsverdacht, Untersuchung/Klage, Insolvenz,
+Kapitalerhöhung, Dividendenkürzung, Ausblick zurückgezogen, Rückruf/
+Produktionsstopp, Herabstufung, Übernahmeangebot (positiv),
+kartellrechtliche Blockade, Führungswechsel, Kursziel gesenkt – deutsch und
+englisch. Jede Meldung bekommt `kategorie`, `schwere` und `richtung`; nur
+Treffer kommen in die Datei (max. 5 je Symbol, die schwersten zuerst,
+innerhalb gleicher Schwere die neuesten). `newsCount` nennt, wie viele
+Schlagzeilen es in 48 h insgesamt gab. Die Kategorietabelle steht in
+[SCHEMA.md](SCHEMA.md#news-block-news-und-newscount-schlagzeilen-auf-ernstes-gefiltert).
+
+- Abrufweg: Yahoo-Finance-Suche (`v1/finance/search?q=SYMBOL&newsCount=10&quotesCount=0`)
+  je Symbol; liefert sie nichts, Yahoos News-RSS je Symbol (deutsch für
+  `.DE`-Werte, englisch für US-Werte). Kostenlos, ohne Key, inoffiziell.
+- Der News-Abruf läuft **parallel** zum Kurs-/Fundamentaldaten-Abruf in zwei
+  Threads mit 0,6 s Pause je Anfrage (bei HTTP 429 wird automatisch langsamer)
+  und verlängert den Lauf nicht: rund 5–6 Minuten, versteckt in den 9–10
+  Minuten des Hauptabrufs.
+- Scheitert ein Abruf, bleibt das Symbol ehrlich leer und bekommt
+  `errors.news`; erfundene Meldungen gibt es nicht. Der News-Cache
+  (`cache/news/`) folgt derselben Regel wie der übrige Cache (`--cache-hours`,
+  `--resume`).
+- Die Datei wächst durch den News-Block um einen Bruchteil (siehe Abdeckung
+  unten).
 
 Kurz zur Kodierung: `history.fromDay` ist der erste Tag als Tage seit
 1970-01-01 (epochDay), `history.t` enthält die Tagesabstände (`t[0] = 0`),
@@ -94,6 +125,7 @@ nicht mit jedem Lauf. Die App liest ausschließlich die raw-URL oben.
 |---|---|
 | `SCHEMA.md` | vollständige Feldbeschreibung |
 | `tools/marketdata.py` | Generator: Abruf (Drosselung, Cache-Reserve) + Bau der Datei |
+| `tools/news.py` | News-Block: Schlagzeilen abrufen, Ernst-Filter, Kategorien |
 | `tools/upload.py` | Upload: Doku auf `main`, Datendatei als Orphan-Commit auf `daten` |
 | `tools/validate.py` | Prüfung der Datei (Struktur, OHLC, Abdeckung) |
 | `tools/encrypt.py` | Verschlüsselung/Entschlüsselung (`ROJA1`, AES-256-GCM) |
@@ -108,7 +140,8 @@ CSV-Fallback (Stooq liefert derzeit eine JavaScript-Prüfseite statt CSV; der
 Fallback ist deshalb praktisch nicht nutzbar, im Lauf 12/2026: 0 Symbole).
 Abgerufen wird gedrosselt (ca. 1,3 s je Symbol, rund 1.100 Anfragen je Lauf)
 mit Wiederholung bei HTTP 429; ein Lauf über alle 558 Symbole dauert etwa
-9–10 Minuten.
+9–10 Minuten. Die News (Yahoo-Suche bzw. RSS, siehe oben) laufen parallel in
+zwei eigenen Threads und sind nach etwa 5–6 Minuten fertig.
 
 ```
 GITHUB_TOKEN="..." /workspace/roja-daten/run_daily.sh
