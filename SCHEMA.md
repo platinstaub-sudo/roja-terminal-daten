@@ -246,4 +246,6 @@ fehlen sie nur für dieses Symbol; alle anderen Symbole sind davon unberührt.
 - KGV fehlt bei 29 Symbolen (Verlust oder Quelle ohne KGV), `earningsGrowth`
   bei 51 (davon viele DAX-Werte ohne Vorjahresvergleich).
 - Kurse **unbereinigt** und **inoffiziell/verzögert** (Yahoo, meist 15–20 min).
+- Der Stooq-Fallback ist eingebaut, aber derzeit nicht nutzbar (Stooq liefert
+  eine JavaScript-Prüfseite statt CSV); im Lauf 12/2026 kam er 0-mal zum Einsatz.
 - Reine Datenbereitstellung, keine Anlageempfehlung.
