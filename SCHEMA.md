@@ -7,8 +7,11 @@ DAX). Die Datei ergänzt die normalen Abrufe der App (Yahoo, Alpha Vantage,
 FMP, Finnhub) – sie ersetzt sie nicht und ist kein Ersatz für eine
 Live-Verbindung.
 
-- URL: `https://raw.githubusercontent.com/platinstaub-sudo/roja-terminal-daten/daten/marketdata.json`
-  (Branch `daten`, öffentlich, ohne Anmeldung; Doku und Skripte liegen auf `main`).
+- URL: `https://raw.githubusercontent.com/platinstaub-sudo/roja-terminal-daten/daten/marketdata.bin`
+  (Branch `daten`, öffentlich abrufbar, ohne Anmeldung; Doku und Skripte liegen
+  auf `main`). Die Datei ist **AES-256-GCM-verschlüsselt**; das hier
+  beschriebene JSON ist der Klartext darin. Format unten unter
+  „Verschlüsselung (`marketdata.bin`)“.
 - Neu erzeugt **fünfmal täglich**, Läufe 07:15, 08:15, 13:00, 15:35 und 23:00
   Berliner Zeit; die App aktualisiert jeweils 15 Minuten später (07:30, 08:30,
   13:15, 15:50, 23:15). Den Stand nennt `generatedAt`.
@@ -19,6 +22,40 @@ Live-Verbindung.
 - **Fehlende Felder = keine Daten.** Es wird nichts geschätzt oder aufgefüllt.
   Fehlt ein Feld, liefert die Quelle es für dieses Symbol nicht. Konnte ein
   ganzer Datenblock in diesem Lauf nicht geladen werden, steht das in `errors`.
+
+## Verschlüsselung (`marketdata.bin`)
+
+Byte-Layout der Datei auf Branch `daten` (Big-Endian-frei, reine Bytefolge):
+
+| Bytes | Länge | Inhalt |
+|---|---|---|
+| 0–4 | 5 | Magic `ROJA1` (ASCII: `52 4F 4A 41 31`) |
+| 5–16 | 12 | Nonce (je Lauf zufällig, `os.urandom(12)`) |
+| 17 … n−17 | Klartextlänge | Ciphertext: AES-256-GCM über das JSON (UTF-8), kein Base64, kein Padding |
+| n−16 … n−1 | 16 | GCM-Tag (Standard-GCM, am Ciphertext) |
+
+- AAD = Magic `ROJA1` (5 Bytes) – muss beim Entschlüsseln genauso gesetzt werden.
+- n = Klartextlänge + 33 Bytes (5 + 12 + 16).
+- Schlüssel: 32 Bytes (256 Bit), Hex in `secret/marketdata.key` (lokal,
+  Verzeichnis 700 / Datei 600, per `MARKTDATA_KEY_FILE` überschreibbar). Der
+  Schlüssel liegt nicht im Repository, nicht in Logs, nicht in den Skripten.
+- Kotlin (Android), Beispiel:
+
+```kotlin
+val blob = bytes                      // marketdata.bin
+require(blob.size > 33 && String(blob, 0, 5, Charsets.US_ASCII) == "ROJA1")
+val nonce = blob.copyOfRange(5, 17)
+val ct = blob.copyOfRange(17, blob.size)
+val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key32, "AES"), GCMParameterSpec(128, nonce))
+cipher.updateAAD("ROJA1".toByteArray(Charsets.US_ASCII))
+val json = String(cipher.doFinal(ct), Charsets.UTF_8)   // wirft bei falschem Schlüssel
+```
+
+- Falscher Schlüssel oder veränderte Bytes → `AEADBadTagException`
+  (`BadPaddingException`); es kommt kein Teil-Klartext heraus.
+- Prüfen auf dem Rechner: `python3 tools/encrypt.py decrypt marketdata.bin out.json`
+  bzw. `python3 tools/encrypt.py encrypt marketdata.json marketdata.bin`.
 
 ## Aufbau der Datei
 
@@ -245,7 +282,8 @@ mit `errors` ist also nicht in jedem Fall leer – es kann ein gekennzeichneter
 - **558 von 558 Symbolen** mit Kurshistorie, Kurs und Fundamentaldaten;
   0 Symbole mit Fehlereintrag.
 - Historie: 250 Handelstage für alle 558 Symbole (seit 29.12.2026, `fullRule: all`);
-  damit reicht die Datei auch für SMA 200. Dateigröße dadurch 5,58 MB.
+  damit reicht die Datei auch für SMA 200. Dateigröße dadurch 5,58 MB im
+  Klartext (5.582.405 Bytes); verschlüsselt auf Branch `daten` 5.582.438 Bytes.
 - Rhythmus: fünf Läufe täglich (07:15, 08:15, 13:00, 15:35, 23:00 Berliner Zeit),
   je Lauf ein neuer Stand; auf Branch `daten` liegt immer nur der letzte.
 - Kursziel: 554 von 558 (ohne: ERIE, FOX, L, NWS).
