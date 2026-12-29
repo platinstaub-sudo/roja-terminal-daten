@@ -186,6 +186,14 @@ RULES: list[tuple[str, str, str, list[str]]] = [
         r"\bappoints?\b.{0,35}\b(ceo|cfo|chief (executive|financial) officer)\b",
         r"\bnames? (a )?new (ceo|cfo)\b", r"\bnew (ceo|cfo)\b", r"\b(ceo|cfo)\b.{0,20}\b(appointed|named|tapped)\b",
     ]),
+    ("vorsichtiger-ausblick", "mittel", "negativ", [
+        r"\bpre-?close-?call\b", r"\bvorsichtiger (ausblick|ton|prognose|kommentar|pre-close)\b",
+        r"\bklingen\b.{0,30}\bvorsichtig\b", r"\b(äußert|aeussert|zeigte|wirkt|gilt|klingt)\b.{0,25}\bvorsichtig",
+        r"\b(überraschend|ueberraschend) vorsichtig\b", r"\bcautious (pre-close|tone|outlook|comment)\b",
+        r"\btones? down\b", r"\bwarns? of (higher|rising) (costs?|energy costs?)\b",
+        r"\bschwächeres? (geschäft|quartal|volumen)\b", r"\benttäuschende[n]? volumina\b",
+        r"\bweaker[- ]than[- ]expected (volumes?|quarter|demand)\b",
+    ]),
     ("kursziel-gesenkt", "niedrig", "negativ", [
         r"\bkursziel\b.{0,30}\b(gesenkt|reduziert|gekürzt|heruntergesetzt|nach unten)\b",
         r"\b(price target|target price|pt)\b.{0,30}\b(cut|cuts|lowered|reduced|slashed|trimmed|lowered to|cut to)\b",
