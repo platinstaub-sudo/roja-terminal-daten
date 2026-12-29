@@ -51,6 +51,7 @@ MAIN_FILES = [
     ("SCHEMA.md", "SCHEMA.md"),
     ("README.md", "README.md"),
     ("marketdata.py", "tools/marketdata.py"),
+    ("news.py", "tools/news.py"),
     ("upload.py", "tools/upload.py"),
     ("validate.py", "tools/validate.py"),
     ("encrypt.py", "tools/encrypt.py"),
