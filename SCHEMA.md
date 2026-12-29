@@ -7,7 +7,11 @@ DAX). Die Datei ergänzt die normalen Abrufe der App (Yahoo, Alpha Vantage,
 FMP, Finnhub) – sie ersetzt sie nicht und ist kein Ersatz für eine
 Live-Verbindung.
 
-- URL: `https://raw.githubusercontent.com/platinstaub-sudo/roja-terminal-daten/main/marketdata.json`
+- URL: `https://raw.githubusercontent.com/platinstaub-sudo/roja-terminal-daten/daten/marketdata.json`
+  (Branch `daten`, öffentlich, ohne Anmeldung; Doku und Skripte liegen auf `main`).
+- Neu erzeugt **viermal täglich**, Läufe 07:15, 08:15, 15:35 und 23:00
+  Berliner Zeit; die App aktualisiert jeweils 15 Minuten später (07:30, 08:30,
+  15:50, 23:15). Den Stand nennt `generatedAt`.
 - Quelle: Yahoo Finance (v8 `chart`, v10 `quoteSummary`, inoffiziell und
   verzögert); Stooq nur als Chart-Fallback, wenn Yahoo keine Tageskerzen liefert.
 - Einheiten: Beträge in der jeweiligen Währung, Anteile als Dezimalbruch
@@ -21,8 +25,8 @@ Live-Verbindung.
 ```
 {
   "schema": "roja-terminal-marktdaten/1",
-  "generatedAt": "2026-12-29T15:31:58Z",     // ISO-8601, UTC
-  "generatedAtEpoch": 1798558318,            // Unix-Sekunden
+  "generatedAt": "2026-12-29T15:36:03Z",     // ISO-8601, UTC
+  "generatedAtEpoch": 1798558563,            // Unix-Sekunden
   "source": "Yahoo Finance (v8 chart, v10 quoteSummary; inoffiziell, verzögert); Stooq nur als Chart-Fallback",
   "universe": { "count": 558, "retrieved": "2026-12-26" },
   "format": { ... },                         // Kurzbeschreibung der Kodierung
@@ -214,6 +218,11 @@ aktualisiert hat – die App sollte `earningsDate >= heute` prüfen.
 `errors` erscheint nur, wenn ein Datenblock in diesem Lauf nicht geladen
 werden konnte: `{"chart": "HTTP 404", "summary": "..."}`. Fehlen dann Felder,
 fehlen sie nur für dieses Symbol; alle anderen Symbole sind davon unberührt.
+Konnte ein Block nicht frisch geladen werden, existiert aber noch der Stand
+eines früheren Laufs, wird dieser geliefert und der Eintrag sagt es:
+`"chart": "HTTP 429; Daten aus Cache (Abruf 2026-12-29T14:05Z)"`. Ein Symbol
+mit `errors` ist also nicht in jedem Fall leer – es kann ein gekennzeichneter
+älterer Stand sein.
 
 ## Zuordnung zu den App-Klassen (`Models.kt`)
 
@@ -236,7 +245,9 @@ fehlen sie nur für dieses Symbol; alle anderen Symbole sind davon unberührt.
 - **558 von 558 Symbolen** mit Kurshistorie, Kurs und Fundamentaldaten;
   0 Symbole mit Fehlereintrag.
 - Historie: 250 Handelstage für alle 558 Symbole (seit 29.12.2026, `fullRule: all`);
-  damit reicht die Datei auch für SMA 200. Dateigröße dadurch 5,3 MB.
+  damit reicht die Datei auch für SMA 200. Dateigröße dadurch 5,58 MB.
+- Rhythmus: vier Läufe täglich (07:15, 08:15, 15:35, 23:00 Berliner Zeit), je
+  Lauf ein neuer Stand; auf Branch `daten` liegt immer nur der letzte.
 - Kursziel: 554 von 558 (ohne: ERIE, FOX, L, NWS).
 - EPS-Schätzungen/Revisionen: 556; Quartalstermin: 557 (ohne ANT).
 - Rating-Änderungen: 514 von 558 – bei US-Werten 503 von 518, bei DAX-Werten
