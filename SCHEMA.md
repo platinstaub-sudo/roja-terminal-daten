@@ -66,14 +66,14 @@ val json = String(cipher.doFinal(ct), Charsets.UTF_8)   // wirft bei falschem Sc
 ```
 {
   "schema": "roja-terminal-marktdaten/1",
-  "generatedAt": "2026-12-29T15:36:03Z",     // ISO-8601, UTC
-  "generatedAtEpoch": 1798558563,            // Unix-Sekunden
+  "generatedAt": "2026-12-29T22:00:39Z",     // ISO-8601, UTC
+  "generatedAtEpoch": 1798581630,            // Unix-Sekunden
   "source": "Yahoo Finance (v8 chart, v10 quoteSummary; inoffiziell, verzögert); Stooq nur als Chart-Fallback",
   "universe": { "count": 678, "retrieved": "2026-12-29" },
   "format": { ... },                         // Kurzbeschreibung der Kodierung
   "history": { "barsFull": 250, "barsCompact": 110, "fullRule": "all" },
-  "counts": { "symbols": 678, "withHistory": 678, ..., "withHistoryReplaced": 1, "withHistoryDropped": 0, ... },
-  "historyCheck": { "thresholds": { ... }, "replaced": { "BBZA.DE": "BION.SW" }, "dropped": { } },
+  "counts": { "symbols": 678, "withHistory": 677, ..., "withHistoryReplaced": 1, "withHistoryDropped": 1, ... },
+  "historyCheck": { "thresholds": { ... }, "replaced": { "BBZA.DE": "BION.SW" }, "dropped": { "ADV.DE": "51 % identische Schlusskurse (…)" } },
   "symbols": {
     "ADS.DE": { ... },                       // Schlüssel = yahooSymbol
     "AAPL": { ... }
@@ -91,7 +91,7 @@ val json = String(cipher.doFinal(ct), Charsets.UTF_8)   // wirft bei falschem Sc
 
 ### Universum: Indizes und Markierung `Depot`
 
-`universe.json` (Branch `main`, nicht Teil der Datei) führt je Symbol `indices`:
+`universe.json` (lokal im Projekt, weder auf `main` noch Teil der Datei) führt je Symbol `indices`:
 `S&P 500`, `Nasdaq-100`, `DAX`, **neu `MDAX`, `SDAX`, `TecDAX`** sowie
 **`Depot`** für die vom Betreiber genannten Titel (BB Biotech, CTS Eventim,
 Traton, Knorr-Bremse, Porsche AG, thyssenkrupp). Steht ein Titel in mehreren
@@ -199,7 +199,7 @@ Ist eine Reihe unbrauchbar, greift in dieser Reihenfolge:
 
 Reihen, die die Prüfung bestehen, bekommen weder `historyCheck` noch
 `historyFrom` – die Datei bleibt für sie unverändert. `counts` führt
-`withHistoryReplaced` und `withHistoryDropped`; `meta.historyCheck` (am
+`withHistoryReplaced` und `withHistoryDropped`; `historyCheck` (am
 Kopf der Datei) listet die betroffenen Symbole.
 
 ### Fundamentaldaten (Bewertung, Wachstum, Profitabilität, Bilanz)
@@ -405,32 +405,42 @@ mit `errors` ist also nicht in jedem Fall leer – es kann ein gekennzeichneter
 | `Bar` (`domain/Indicators.kt`) | `history.t/o/h/l/c/v` (siehe Dekodier-Beispiel) |
 | `ScanResult.analysis` / `score` / `story` / `spritstand` | werden weiterhin lokal aus den Tageskerzen berechnet – nicht Teil dieser Datei |
 
-## Abdeckung (Lauf vom 2026-12-29) und Grenzen
+## Abdeckung (Lauf vom 2026-12-29, 22:00 UTC) und Grenzen
 
-- **558 von 558 Symbolen** mit Kurshistorie, Kurs und Fundamentaldaten;
-  0 Symbole mit Fehlereintrag.
-- Historie: 250 Handelstage für alle 558 Symbole (seit 29.12.2026, `fullRule: all`);
-  damit reicht die Datei auch für SMA 200. Dateigröße dadurch 5,58 MB im
-  Klartext; mit News-Block 5.597.948 Bytes (Stand 29.12.2026, 19:15 UTC),
-  verschlüsselt auf Branch `daten` 5.597.981 Bytes. Der News-Block macht davon
-  rund 15,5 KB aus (Zuwachs 0,3 %).
-- News-Block (Lauf 29.12.2026, 19:15 UTC – ruhiger Sonntagabend):
-  558 von 558 Symbolen abgefragt, 0 Fehler; 1.956 Schlagzeilen der letzten 48 h
-  gefunden (US 1.942, `.DE` 14), davon 22 als ernst eingestuft
-  (`schwere` mittel 21, niedrig 1, hoch 0) bei 19 Symbolen. Die meisten
-  Schlagzeilen an einem Sonntag sind Kurskommentare und Analysten-Bestätigungen,
-  die der Filter bewusst weglässt; an Handelstagen mit Quartalszahlen ist mit
-  deutlich mehr Treffern zu rechnen. `.DE`-Werte: 0 Treffer, 30 von 39 ohne
-  Schlagzeile in 48 h (deutscher RSS-Feed ist am Wochenende dünn).
+- **678 Symbole**: S&P 500 (503), Nasdaq-100 (101), DAX (40), MDAX (50),
+  SDAX (70), TecDAX (30), davon 6 mit `Depot` markiert (BBZA.DE, EVD.DE,
+  8TRA.DE, KBX.DE, P911.DE, TKA.DE); nach Markt 518 US und 160 deutsche Werte
+  (Indizes überschneiden sich, z. B. DAX/TecDAX).
+- **677 von 678** mit Kurshistorie, **678 von 678** mit Kurs und
+  Fundamentaldaten. 1 Ersatzreihe (`BBZA.DE` → `BION.SW`), 1 Historie
+  weggelassen (`ADV.DE`), 1 Symbol mit Fehlereintrag (`ADV.DE`,
+  `errors.history`).
+- Historie: 250 Handelstage für 669 Symbole; kürzere Reihen bei 8 (ANT 27,
+  VYLR 62, 1AST.DE 92, HONA 137, SPCX 138, V1NC.DE 141, FDXF 150, OBCK.DE 234).
+  Dateigröße 6.578.964 Bytes Klartext (6,27 MB), verschlüsselt auf Branch
+  `daten` 6.578.997 Bytes – deutlich unter dem App-Limit von 20 MB.
+- News-Block (Lauf 29.12.2026, 22:00 UTC): 678 von 678 Symbolen abgefragt,
+  0 Fehler; 2.069 Schlagzeilen der letzten 48 h gefunden (US 1.999, `.DE` 70),
+  davon 26 als ernst eingestuft bei 22 Symbolen (`schwere` hoch 4, mittel 21,
+  niedrig 1; Kategorien: Herabstufung 9, Übernahme 6, Gewinneinbruch 3,
+  Klage 3, Rückruf 2, je 1 Chef-Abgang, Führungswechsel, Kapitalerhöhung).
+  Alle 26 Treffer betreffen US-Werte; der deutsche RSS-Feed liefert an einem
+  Werktagabend 70 Schlagzeilen, aber keine mit Ernst-Treffer. Die meisten
+  Schlagzeilen sind Kurskommentare und Analysten-Bestätigungen, die der Filter
+  bewusst weglässt; an Quartalstagen ist mit deutlich mehr Treffern zu rechnen.
+  Der News-Block macht rund 10 KB der Datei aus.
 - Rhythmus: fünf Läufe täglich (07:15, 08:15, 13:00, 15:35, 23:00 Berliner Zeit),
   je Lauf ein neuer Stand; auf Branch `daten` liegt immer nur der letzte.
-- Kursziel: 554 von 558 (ohne: ERIE, FOX, L, NWS).
-- EPS-Schätzungen/Revisionen: 556; Quartalstermin: 557 (ohne ANT).
-- Rating-Änderungen: 514 von 558 – bei US-Werten 503 von 518, bei DAX-Werten
-  nur 1 von 40, weil Yahoo für `.DE`-Symbole meist keine Rating-Historie hat.
-  Kursziele, Konsens und EPS-Schätzungen liegen für die DAX-Werte vollständig vor.
-- KGV fehlt bei 29 Symbolen (Verlust oder Quelle ohne KGV), `earningsGrowth`
-  bei 51 (davon viele DAX-Werte ohne Vorjahresvergleich).
+- Kursziel: 672 von 678 (ohne: ERIE, FOX, L, NWS, SLYG.DE, ADV.DE).
+- EPS-Schätzungen/Revisionen: 676 (ohne FOX, L); Quartalstermin: 670 (ohne
+  ANT, SRT3.DE, FPE3.DE, KSB3.DE, V1NC.DE, 1AST.DE, PCZ.DE, IXX.DE).
+- Rating-Änderungen: 514 von 678 – bei US-Werten 504 von 518, bei den deutschen
+  Werten nur 1 von 160, weil Yahoo für `.DE`-Symbole meist keine Rating-Historie
+  hat. Kursziele, Konsens und EPS-Schätzungen liegen für die DAX-Werte
+  vollständig vor.
+- KGV fehlt bei 57 Symbolen (Verlust oder Quelle ohne KGV, darunter viele
+  Nebenwerte), `earningsGrowth` bei 97 (viele deutsche Werte ohne
+  Vorjahresvergleich).
 - Kurse **unbereinigt** und **inoffiziell/verzögert** (Yahoo, meist 15–20 min).
 - Der Stooq-Fallback ist eingebaut, aber derzeit nicht nutzbar (Stooq liefert
   eine JavaScript-Prüfseite statt CSV); im Lauf 12/2026 kam er 0-mal zum Einsatz.
