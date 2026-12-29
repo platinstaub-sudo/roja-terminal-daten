@@ -101,8 +101,12 @@ Schlagzeilen es in 48 h insgesamt gab. Die Kategorietabelle steht in
   `errors.news`; erfundene Meldungen gibt es nicht. Der News-Cache
   (`cache/news/`) folgt derselben Regel wie der übrige Cache (`--cache-hours`,
   `--resume`).
-- Die Datei wächst durch den News-Block um einen Bruchteil (siehe Abdeckung
-  unten).
+- Die Datei wächst durch den News-Block nur um einen Bruchteil: im Lauf vom
+  29.12.2026 um 15,5 KB (0,3 %). Zur Sicherheit ist die Zahl der Meldungen
+  insgesamt auf 1.000 gedeckelt (rund 400 KB); darüber fallen zuerst die
+  niedrigsten Schweregrade weg.
+- `counts.withNews` / `counts.withNewsHigh` zeigen, wie viele Symbole eine
+  Meldung bzw. eine Meldung der Schwere `hoch` haben.
 
 Kurz zur Kodierung: `history.fromDay` ist der erste Tag als Tage seit
 1970-01-01 (epochDay), `history.t` enthält die Tagesabstände (`t[0] = 0`),
@@ -171,7 +175,14 @@ im Repo) und `run.log`.
 ## Abdeckung und Grenzen (Lauf vom 2026-12-29)
 
 - **558 von 558 Symbolen** mit Kurshistorie, Kurs und Fundamentaldaten;
-  0 Symbole mit Fehlereintrag. Dateigröße 5,58 MB im Klartext (5.582.405 Bytes), verschlüsselt 5.582.438 Bytes.
+  0 Symbole mit Fehlereintrag. Dateigröße 5,58 MB im Klartext (5.597.948 Bytes
+  mit News-Block), verschlüsselt 5.597.981 Bytes.
+- News-Block (Lauf 29.12.2026, 19:15 UTC, ruhiger Sonntagabend): 558 Symbole
+  abgefragt, 0 Fehler, 1.956 Schlagzeilen der letzten 48 h gefunden (US 1.942,
+  `.DE` 14); 22 davon als ernst eingestuft (mittel 21, niedrig 1, hoch 0) bei
+  19 Symbolen. An Handelstagen mit Quartalszahlen sind mehr Treffer zu erwarten;
+  der deutsche RSS-Feed ist am Wochenende dünn (30 von 39 `.DE`-Werten ohne
+  Schlagzeile in 48 h).
 - Kursziel: 554 von 558 (ohne ERIE, FOX, L, NWS). EPS-Schätzungen: 556,
   Quartalstermin: 557.
 - Rating-Änderungen: 514 von 558 – bei US-Werten 503 von 518, bei DAX-Werten
