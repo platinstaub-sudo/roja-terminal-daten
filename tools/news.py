@@ -57,7 +57,7 @@ RULES: list[tuple[str, str, str, list[str]]] = [
     ]),
     ("bilanzskandal", "hoch", "negativ", [
         r"\bbilanzskandal\b", r"\bbilanzfälschung\b", r"\bbuchhaltungsskandal\b",
-        r"\bbetrug(sverdacht|sfall|sermittlung)?\b", r"\bfraud\b", r"\baccounting (scandal|fraud|irregularities|errors)\b",
+        r"\bbetrug(sverdacht|sfall|sermittlung)?\b(?!s?prävention)", r"\bfraud(?![- ]?(prevention|protection|detection|fighting|awareness|defen[cs]e|prevent))\b", r"\baccounting (scandal|fraud|irregularities|errors)\b",
         r"\brestatement\b", r"\bbilanzkorrektur\b", r"\bunregelmäßigkeiten\b",
         r"\buntreue\b", r"\bembezzlement\b", r"\bcorporate scandal\b",
     ]),
@@ -172,7 +172,7 @@ RULES: list[tuple[str, str, str, list[str]]] = [
     ("uebernahme", "mittel", "positiv", [
         r"\bübernahme(angebot|angebots|gerüchte|gespräche)?\b", r"\bübernimmt\b", r"\bmehrheitsübernahme\b",
         r"\bfusion(sgespräche|spläne)?\b", r"\b(merge|merger|merges)\b", r"\bacquisition\b", r"\bacquires?\b",
-        r"\btakeover\b", r"\bbuyout\b", r"\btender offer\b", r"\bbid (for|to acquire)\b",
+        r"\btakeover\b", r"\bbuyout\b", r"\btender offer\b", r"\btakeover bid\b",
         r"\bto acquire\b", r"\bkauft\b.{0,30}\b(übernimmt|mehrheit|anteile|zu)\b", r"\bübernahmeangebot\b",
         r"\bübernehmen\b", r"\bkauft\b.{0,60}\b(für|mehrheit|anteile|beteiligung)\b",
     ]),
