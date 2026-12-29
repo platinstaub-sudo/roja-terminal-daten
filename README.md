@@ -5,7 +5,7 @@
 Marktdaten-Datei für die Android-App **Roja-Terminal**:
 Kurse/OHLC, Fundamentaldaten, Analysten-Kursziele, Analysten-Revisionen und
 Quartalstermine für die 558 Symbole aus dem App-Universum (S&P 500,
-Nasdaq-100, DAX). Die Datei wird **viermal täglich** neu erzeugt.
+Nasdaq-100, DAX). Die Datei wird **fünfmal täglich** neu erzeugt.
 
 **Feste URL für die App (Branch `daten`):**
 
@@ -23,6 +23,7 @@ und ohne API-Key.
 |---|---|
 | 07:15 | 07:30 |
 | 08:15 | 08:30 |
+| 13:00 | 13:15 |
 | 15:35 | 15:50 |
 | 23:00 | 23:15 |
 
@@ -113,7 +114,8 @@ im Repo) und `run.log`.
 - Historie: 250 Handelstage für alle 558 Symbole (seit 29.12.2026); damit
   reicht die Datei auch für SMA 200.
 - Kurse sind **unbereinigt** (kein Split-/Dividenden-Adjustment) und wie bei
-  Yahoo inoffiziell, also verzögert (meist 15–20 Minuten). Der 15:35-Lauf
+  Yahoo inoffiziell, also verzögert (meist 15–20 Minuten). Der 13:00-Lauf
+  liegt nach der Vormittagssession in Xetra (vor US-Eröffnung), der 15:35-Lauf
   trifft den US-Handel intraday, der 23:00-Lauf die US-Schlusskurse, die
   Morgenläufe (07:15, 08:15) den Stand vor Xetra-Eröffnung.
 - `dividendYieldPct: 0` heißt „zahlt keine Dividende“; ein fehlendes Feld
