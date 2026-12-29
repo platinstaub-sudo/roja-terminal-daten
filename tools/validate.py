@@ -10,6 +10,9 @@ Prüft marketdata.json auf Struktur und Plausibilität (ohne Netz):
   * letzter Schlusskurs nahe am Kursfeld
   * keine null-Werte, keine NaN/Infinity
   * Abdeckungsstatistik nach Markt (DAX/US) und Datenblock
+  * Kursreihen-Prüfung: ersetzte Reihen (historyFrom) haben Historie, Herkunft
+    in priceSource und historyCheck; weggelassene Reihen haben keine Historie,
+    dafür errors.history und historyCheck
 
 Aufruf: python3 validate.py [datei]
 """
@@ -99,6 +102,50 @@ def main() -> int:
             if any(n.get("schwere") == "hoch" for n in r["news"]):
                 n_news_high += 1
     print(f"News: {n_news_syms} Symbole mit Meldungen, davon {n_news_high} mit Schwere hoch")
+    # Kursreihen-Prüfung / Ersatzlinien
+    n_replaced = n_dropped = 0
+    uni_by_sym = {it["yahooSymbol"]: it for it in uni}
+    for key, r in syms.items():
+        hc = r.get("historyCheck")
+        it = uni_by_sym.get(key) or {}
+        if hc:
+            status = hc.get("status")
+            if status == "replaced":
+                n_replaced += 1
+                alt = it.get("historyFrom")
+                if not alt:
+                    problems.append(f"{key}: ersetzte Reihe ohne historyFrom im Universum")
+                elif hc.get("used") != alt or r.get("historyFrom") != alt:
+                    problems.append(f"{key}: Ersatzreihe {alt} != historyCheck/historyFrom")
+                if "history" not in r:
+                    problems.append(f"{key}: ersetzte Reihe ohne history")
+                if "Ersatzreihe" not in (r.get("priceSource") or ""):
+                    problems.append(f"{key}: priceSource kennzeichnet Ersatzreihe nicht")
+            elif status == "dropped":
+                n_dropped += 1
+                if "history" in r:
+                    problems.append(f"{key}: unbrauchbare Reihe mit history geliefert")
+                if not (r.get("errors") or {}).get("history"):
+                    problems.append(f"{key}: weggelassene Historie ohne errors.history")
+            else:
+                problems.append(f"{key}: historyCheck.status unzulässig {status!r}")
+        elif it.get("historyFrom") and "history" in r:
+            # Ersatzlinie hinterlegt, Originalreihe aber brauchbar -> Ersatz nicht nötig
+            if r.get("historyFrom"):
+                problems.append(f"{key}: historyFrom gesetzt ohne historyCheck")
+        if r.get("historyFrom") and it.get("historyFrom") and r["historyFrom"] != it["historyFrom"]:
+            problems.append(f"{key}: historyFrom {r['historyFrom']} != Universum {it['historyFrom']}")
+    counts = data.get("counts") or {}
+    if counts.get("withHistoryReplaced", 0) != n_replaced:
+        problems.append(f"counts.withHistoryReplaced {counts.get('withHistoryReplaced')} != {n_replaced}")
+    if counts.get("withHistoryDropped", 0) != n_dropped:
+        problems.append(f"counts.withHistoryDropped {counts.get('withHistoryDropped')} != {n_dropped}")
+    print(f"Kursreihen: {n_replaced} ersetzt, {n_dropped} weggelassen")
+    for key, r in syms.items():
+        hc = r.get("historyCheck") or {}
+        if hc:
+            print(f"  {key}: {hc.get('status')}" + (f" -> {hc.get('used')}" if hc.get("used") else "")
+                  + f" [{','.join(hc.get('rules') or [])}]")
     # Abdeckung nach Markt
     by_market = {}
     for it in uni:
