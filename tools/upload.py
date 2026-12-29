@@ -6,11 +6,17 @@ Roja-Terminal – Upload der Marktdaten-Datei nach GitHub
 
 Ablage:
   * Branch `main`  : README.md, SCHEMA.md, tools/*  (Doku und Skripte, per Contents-API)
-  * Branch `daten` : NUR marketdata.json – bei jedem Lauf ein einzelner neuer
+  * Branch `daten` : NUR marketdata.bin – bei jedem Lauf ein einzelner neuer
                      Commit ohne Eltern (Orphan) per Force-Push. Auf dem Branch
                      liegt also immer genau ein Stand (ein Baum, eine Datei);
                      die Datei wächst nicht als Commit-Historie mit.
-  Raw-URL: https://raw.githubusercontent.com/<repo>/daten/marketdata.json
+  Raw-URL: https://raw.githubusercontent.com/<repo>/daten/marketdata.bin
+
+marketdata.bin ist verschlüsselt (AES-256-GCM, Format siehe encrypt.py):
+Magic "ROJA1" + 12 Bytes Nonce + Ciphertext + 16 Bytes Tag; Klartext ist
+marketdata.json (UTF-8). Der Schlüssel kommt aus secret/marketdata.key
+(oder $MARKTDATA_KEY_FILE) und wird nie hochgeladen, geloggt oder ausgegeben.
+Ohne Schlüssel bricht der Upload ab, es wird nichts im Klartext hochgeladen.
 
 Der Token kommt ausschließlich aus der Umgebungsvariable GITHUB_TOKEN und wird
 nirgends gespeichert oder geloggt. Idempotent: gleiche Inhalte (gleicher
@@ -32,10 +38,12 @@ import time
 
 import requests
 
+import encrypt as md_crypto
+
 ROOT = os.path.dirname(os.path.abspath(__file__))
 REPO = "platinstaub-sudo/roja-terminal-daten"
 BRANCH = "main"          # Doku und Skripte
-DATA_BRANCH = "daten"    # nur marketdata.json, ein Commit (Orphan, Force-Push)
+DATA_BRANCH = "daten"    # nur marketdata.bin (verschlüsselt), ein Commit (Orphan, Force-Push)
 API = "https://api.github.com"
 
 # Doku/Skripte auf main: (lokale Datei, Zielpfad im Repo)
@@ -45,10 +53,12 @@ MAIN_FILES = [
     ("marketdata.py", "tools/marketdata.py"),
     ("upload.py", "tools/upload.py"),
     ("validate.py", "tools/validate.py"),
+    ("encrypt.py", "tools/encrypt.py"),
     ("run_daily.sh", "tools/run_daily.sh"),
 ]
-# Datendatei auf dem Branch `daten`
-DATA_FILE = ("marketdata.json", "marketdata.json")
+# Datendatei auf dem Branch `daten`: verschlüsselt, Quelle ist das lokale JSON
+DATA_FILE = ("marketdata.bin", "marketdata.bin")
+PLAIN_FILE = "marketdata.json"
 
 
 def log(msg: str) -> None:
@@ -254,10 +264,17 @@ def main() -> int:
             continue
         log(f"  {target} ({BRANCH}): {action} ({len(data) / 1024:.0f} KB, sha {str(sha)[:10]})")
 
-    # 2) Datendatei als einzelner Orphan-Commit auf den Branch `daten`
+    # 2) Datendatei verschlüsseln und als einzelner Orphan-Commit auf `daten`
     if do_data:
         local, target = DATA_FILE
         src = os.path.join(ROOT, local)
+        try:
+            size_bin = md_crypto.encrypt_file(os.path.join(ROOT, PLAIN_FILE), src)
+            log(f"  {local}: verschlüsselt (AES-256-GCM, ROJA1) · {size_bin / 1024 / 1024:.2f} MB "
+                f"({size_bin} Bytes) aus {PLAIN_FILE}")
+        except Exception as e:  # noqa: BLE001
+            log(f"  {local}: FEHLER bei der Verschlüsselung – nichts hochgeladen: {e}")
+            return 1
         with open(src, "rb") as f:
             data = f.read()
         try:
@@ -269,16 +286,6 @@ def main() -> int:
                 log(f"  {args.data_branch}: Force-Push als Orphan-Commit (1 Datei, 1 Commit)")
         except Exception as e:  # noqa: BLE001
             log(f"  {target} ({args.data_branch}): FEHLER {e}")
-            ok = False
-
-    # 3) Alte Datendatei auf main entfernen (dort liegen nur noch Doku und Skripte)
-    if only is None or DATA_FILE[0] in only:
-        try:
-            res = gh.delete_file(DATA_FILE[0], "marketdata.json liegt jetzt auf dem Branch daten", BRANCH)
-            if res == "deleted":
-                log(f"  marketdata.json ({BRANCH}): entfernt")
-        except Exception as e:  # noqa: BLE001
-            log(f"  marketdata.json ({BRANCH}) entfernen: FEHLER {e}")
             ok = False
 
     if ok:
