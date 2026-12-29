@@ -3,7 +3,8 @@
 Externe Ergänzung für **Roja-Terminal**: eine JSON-Datei mit Kursdaten,
 Fundamentaldaten, Analysten-Kurszielen, Analysten-Revisionen und
 Quartalsterminen für alle Symbole aus `universe.json` (S&P 500, Nasdaq-100,
-DAX). Die Datei ergänzt die normalen Abrufe der App (Yahoo, Alpha Vantage,
+DAX, MDAX, SDAX, TecDAX und die als `Depot` markierten Titel). Die Datei
+ergänzt die normalen Abrufe der App (Yahoo, Alpha Vantage,
 FMP, Finnhub) – sie ersetzt sie nicht und ist kein Ersatz für eine
 Live-Verbindung.
 
@@ -68,10 +69,11 @@ val json = String(cipher.doFinal(ct), Charsets.UTF_8)   // wirft bei falschem Sc
   "generatedAt": "2026-12-29T15:36:03Z",     // ISO-8601, UTC
   "generatedAtEpoch": 1798558563,            // Unix-Sekunden
   "source": "Yahoo Finance (v8 chart, v10 quoteSummary; inoffiziell, verzögert); Stooq nur als Chart-Fallback",
-  "universe": { "count": 558, "retrieved": "2026-12-26" },
+  "universe": { "count": 678, "retrieved": "2026-12-29" },
   "format": { ... },                         // Kurzbeschreibung der Kodierung
   "history": { "barsFull": 250, "barsCompact": 110, "fullRule": "all" },
-  "counts": { "symbols": 558, "withHistory": 558, ..., "withNews": 0, "withNewsHigh": 0, ... },
+  "counts": { "symbols": 678, "withHistory": 678, ..., "withHistoryReplaced": 1, "withHistoryDropped": 0, ... },
+  "historyCheck": { "thresholds": { ... }, "replaced": { "BBZA.DE": "BION.SW" }, "dropped": { } },
   "symbols": {
     "ADS.DE": { ... },                       // Schlüssel = yahooSymbol
     "AAPL": { ... }
@@ -83,6 +85,25 @@ val json = String(cipher.doFinal(ct), Charsets.UTF_8)   // wirft bei falschem Sc
   (inkl. `.DE`/`.PA`-Suffix, z. B. `BRK-B`). Das Anzeigesymbol steht in `symbol`.
 - Eine Zeile pro Symbol (kompakt, ohne Zeilenumbrüche innerhalb eines Symbols).
 - `counts` = Abdeckung dieses Laufs.
+- `historyCheck` = Diagnose der Kursreihen-Prüfung: Schwellen sowie die Listen
+  der ersetzten (`replaced`: Originalsymbol → Ersatzsymbol) und der
+  weggelassenen (`dropped`: Symbol → Begründung) Reihen. Meist leer.
+
+### Universum: Indizes und Markierung `Depot`
+
+`universe.json` (Branch `main`, nicht Teil der Datei) führt je Symbol `indices`:
+`S&P 500`, `Nasdaq-100`, `DAX`, **neu `MDAX`, `SDAX`, `TecDAX`** sowie
+**`Depot`** für die vom Betreiber genannten Titel (BB Biotech, CTS Eventim,
+Traton, Knorr-Bremse, Porsche AG, thyssenkrupp). Steht ein Titel in mehreren
+Indizes, sind dort alle aufgeführt (z. B. `["DAX", "TecDAX"]`). Die Datei selbst
+enthält nur die flachen Symboldatensätze; die Index-Zuordnung bleibt in
+`universe.json`.
+
+Neue Universumsfelder:
+
+| Feld | Typ | Bedeutung |
+|---|---|---|
+| `historyFrom` | string | optional: Yahoo-Symbol einer Ersatzlinie (z. B. `BION.SW` für `BBZA.DE`). Wird nur verwendet, wenn die eigene Kursreihe die Prüfung unten nicht besteht. |
 
 ## Symbol-Datensatz (flach, Felder direkt am Symbol)
 
@@ -94,7 +115,9 @@ val json = String(cipher.doFinal(ct), Charsets.UTF_8)   // wirft bei falschem Sc
 | `name` | string | Anzeigename aus `universe.json` |
 | `currency` | string | ISO-Währung des Kurses (`EUR`, `USD`, …) |
 | `exchange` | string | Handelsplatz, z. B. `XETRA`, `NasdaqGS`, `NYSE` |
-| `priceSource` | string | Quellenbezeichnung der Kursdaten: `Yahoo Finance Chart (inoffiziell, verzögert)` oder `Stooq (Fallback, Tageskerzen)` |
+| `priceSource` | string | Quellenbezeichnung der Kursdaten: `Yahoo Finance Chart (inoffiziell, verzögert)`, `Stooq (Fallback, Tageskerzen)` oder bei Ersatzreihen `Yahoo Finance Chart BION.SW (Ersatzreihe; Originalreihe BBZA.DE unbrauchbar)` |
+| `historyFrom` | string | nur bei ersetzten Reihen: Symbol der verwendeten Ersatzlinie (z. B. `BION.SW`) |
+| `historyCheck` | object | nur wenn die eigene Kursreihe die Prüfung nicht bestand: `status` (`replaced`/`dropped`), `rules` (z. B. `["flat","zerovol","jump"]`), `detail` (Klartext), bei `replaced` zusätzlich `original`, `used` |
 
 ### Aktueller Kurs (letzter Handelstag, verzögert)
 
@@ -143,6 +166,41 @@ Volumen unvollständig). Liefert Yahoo für diesen Balken ein High unter dem
 Open oder ein Low über dem Close (kommt vor), wird nur dort
 `high = max(o,h,l,c)` bzw. `low = min(o,h,l,c)` gesetzt; abgeschlossene Tage
 bleiben unverändert. `t` ist das Kalenderdatum der Börsensitzung.
+
+### Kursreihen-Prüfung und Ersatzlinien (`historyCheck`, `historyFrom`)
+
+Jede Kursreihe wird vor der Ausgabe geprüft. Als **unbrauchbar** gilt sie, wenn
+mindestens eine dieser Schwellen überschritten ist (Konstanten
+`HISTORY_*` in `tools/marketdata.py`):
+
+| Regel | Schwelle | Bedeutung |
+|---|---|---|
+| `flat` | > 20 % | über 20 % der Schlusskurse sind identisch: entweder entfallen mehr als 20 % aller Tage auf denselben Schlusskurs oder mehr als 20 % der Tagespaare sind unverändert (eingefrorene Reihe) |
+| `zerovol` | > 30 % | über 30 % der Tage haben Volumen 0 – **nur Aktien**, nicht ETFs, Indizes oder Fonds (dort ist Volumen 0 normal) |
+| `jump` | > 40 % | einzelner Tagessprung über 40 % **ohne echten Vorgänger**: der vorherige Balken fehlt (Lücke von mehr als 7 Tagen) oder ist selbst eingefroren (mindestens 3 gleiche Schlusskurse in Folge) |
+| `empty` | – | weniger als 2 Kurse |
+
+Ist eine Reihe unbrauchbar, greift in dieser Reihenfolge:
+
+1. **Ersatzlinie (`historyFrom` im Universum)**: Kerzen, Kurs (`price`,
+   `prevClose`, `open`, `dayHigh`, `dayLow`, `volume`, `marketTime`,
+   `week52High`, `week52Low`), `currency` und `exchange` kommen aus der
+   Ersatzlinie; `priceSource` nennt Ersatz- und Originalsymbol, zusätzlich steht
+   `historyFrom` am Symbol. Die Fundamentaldaten (`marketCap`, KGV, Dividende,
+   Kursziel, Schätzungen …) bleiben vom **Original** (eigene Währung, siehe
+   `financialCurrency`/`targetCurrency`). Beispiel: `BBZA.DE` (Xetra, EUR)
+   liefert bei Yahoo eine eingefrorene Reihe (249 von 250 Tagen 33,40 EUR,
+   Volumen 0); verwendet wird `BION.SW` (SIX Swiss, CHF) – `currency: "CHF"`,
+   `history` und `price` in CHF.
+2. **Keine oder ebenfalls unbrauchbare Ersatzlinie**: `history` fehlt komplett
+   (keine erfundene oder geglättete Reihe), `errors.history` nennt den Grund,
+   `historyCheck.status` = `"dropped"`. Die App soll für solche Symbole weder
+   rechnen noch zeichnen.
+
+Reihen, die die Prüfung bestehen, bekommen weder `historyCheck` noch
+`historyFrom` – die Datei bleibt für sie unverändert. `counts` führt
+`withHistoryReplaced` und `withHistoryDropped`; `meta.historyCheck` (am
+Kopf der Datei) listet die betroffenen Symbole.
 
 ### Fundamentaldaten (Bewertung, Wachstum, Profitabilität, Bilanz)
 
@@ -255,7 +313,7 @@ aktualisiert hat – die App sollte `earningsDate >= heute` prüfen.
 
 ### News-Block `news` und `newsCount` (Schlagzeilen, auf Ernstes gefiltert)
 
-Je Lauf werden für **alle 558 Symbole** die Schlagzeilen der letzten
+Je Lauf werden für **alle 678 Symbole** die Schlagzeilen der letzten
 **48 Stunden** geholt und auf ernste Ereignisse gefiltert. Nur Treffer landen
 in der Datei; normale Berichte, Kurskommentare und Analysten-Bestätigungen
 werden weggelassen, damit die Datei klein bleibt.
@@ -299,6 +357,7 @@ deutsche und englische Schlagzeilen):
 | `herabstufung` | mittel | negativ | herabgestuft, senkt … auf 'Hold'/'Sell', downgrade, rät zum Verkauf |
 | `uebernahme` | mittel | positiv | Übernahme, Übernahmeangebot, übernimmt/übernehmen, Fusion, acquires, merger, buyout |
 | `fuehrungswechsel` | niedrig | neutral | neuer CEO/CFO/Finanzchef, ernennt, appoints new CEO |
+| `vorsichtiger-ausblick` | mittel | negativ | vorsichtiger Pre-Close-Call, vorsichtiger Ton/Ausblick, überraschend vorsichtig, cautious tone/outlook, tones down, warns of higher costs, enttäuschende Volumina |
 | `kursziel-gesenkt` | niedrig | negativ | Kursziel gesenkt, senkt Kursziel, cuts price target, Ziel runter |
 
 Dateigröße: Die Datei darf durch den News-Block um höchstens etwa 400 KB
@@ -321,7 +380,8 @@ deutsche RSS-Feed oft dünn (an ruhigen Tagen wenige Meldungen je Symbol).
 ### Fehlerhinweis
 
 `errors` erscheint nur, wenn ein Datenblock in diesem Lauf nicht geladen
-werden konnte: `{"chart": "HTTP 404", "summary": "...", "news": "HTTP 429 (Drosselung)"}`. Fehlen dann Felder,
+werden konnte oder die Kursreihe unbrauchbar war:
+`{"chart": "HTTP 404", "summary": "...", "news": "HTTP 429 (Drosselung)", "history": "Kursreihe unbrauchbar (...); keine Ersatzreihe hinterlegt; Historie weggelassen"}`. Fehlen dann Felder,
 fehlen sie nur für dieses Symbol; alle anderen Symbole sind davon unberührt.
 Konnte ein Block nicht frisch geladen werden, existiert aber noch der Stand
 eines früheren Laufs, wird dieser geliefert und der Eintrag sagt es:
