@@ -3,7 +3,7 @@
 # (c) by Roja 2026
 #
 # Termine (Berliner Zeit): 07:15, 08:15, 13:00, 15:35, 23:00 – die App
-# aktualisiert jeweils 15 Minuten später. Ein Lauf dauert etwa 9–10 Minuten.
+# aktualisiert jeweils 15 Minuten später. Ein Lauf dauert etwa 10–11 Minuten (678 Symbole).
 #
 # Ein Befehl, ohne Rückfragen, idempotent:
 #   GITHUB_TOKEN="..." /workspace/roja-daten/run_daily.sh
