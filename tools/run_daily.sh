@@ -1,13 +1,23 @@
 #!/usr/bin/env bash
-# Roja-Terminal – täglicher Marktdaten-Lauf (Abruf + Bau + Upload)
+# Roja-Terminal – Marktdaten-Lauf (Abruf + Bau + Upload), viermal täglich
 # (c) by Roja 2026
+#
+# Termine (Berliner Zeit): 07:15, 08:15, 15:35, 23:00 – die App aktualisiert
+# jeweils 15 Minuten später. Ein Lauf dauert etwa 9–10 Minuten.
 #
 # Ein Befehl, ohne Rückfragen, idempotent:
 #   GITHUB_TOKEN="..." /workspace/roja-daten/run_daily.sh
 #
+# Jeder Lauf holt frisch bei Yahoo ab (--cache-hours 0), damit nie der Stand
+# des Vorlaufs ausgeliefert wird. Der Rohdaten-Cache (cache/) wird trotzdem
+# bei jedem Abruf fortgeschrieben und dient als Abbruch-Reserve:
+#   GITHUB_TOKEN="..." /workspace/roja-daten/run_daily.sh --resume
+# setzt einen abgebrochenen Lauf mit den bereits geholten Daten fort
+# (Cache-Einträge bis 10 h alt werden übernommen, ältere neu geholt).
+#
 # Der Token wird nur aus der Umgebung gelesen und nirgends geschrieben.
-# Abbruch mittendrin ist unkritisch: der Rohdaten-Cache (cache/, 10 h gültig)
-# lässt den nächsten Lauf dort weitermachen, wo der letzte aufgehört hat.
+# Ergebnis: Branch `daten` (nur marketdata.json, ein Commit je Lauf),
+# Doku/Skripte auf `main`. Protokoll: run.log.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -16,6 +26,22 @@ if [ -z "${GITHUB_TOKEN:-}" ]; then
   exit 2
 fi
 
-echo "=== $(date -u '+%Y-%m-%d %H:%M:%S UTC') Marktdaten-Lauf ==="
-python3 marketdata.py --full-rule all "$@"
-python3 upload.py
+# Abbruch-Reserve: --resume nutzt den Cache des abgebrochenen Laufs (10 h gültig).
+CACHE_HOURS="${CACHE_HOURS:-0}"
+if [ "${1:-}" = "--resume" ]; then
+  shift
+  CACHE_HOURS="${CACHE_HOURS_OVERRIDE:-10}"
+fi
+
+# Kein paralleler Zweitlauf (falls ein Lauf wegen Drosselung noch läuft).
+if command -v flock >/dev/null 2>&1; then
+  exec 9>"$PWD/.run.lock"
+  if ! flock -n 9; then
+    echo "FEHLER: Es läuft bereits ein Marktdaten-Lauf (.run.lock)." >&2
+    exit 3
+  fi
+fi
+
+echo "=== $(date -u '+%Y-%m-%d %H:%M:%S UTC') Marktdaten-Lauf (Cache ${CACHE_HOURS} h) ===" | tee -a run.log
+python3 marketdata.py --full-rule all --cache-hours "$CACHE_HOURS" "$@" 2>&1 | tee -a run.log
+python3 upload.py 2>&1 | tee -a run.log
