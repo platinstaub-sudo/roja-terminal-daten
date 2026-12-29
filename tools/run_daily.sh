@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Roja-Terminal – Marktdaten-Lauf (Abruf + Bau + Upload), viermal täglich
+# Roja-Terminal – Marktdaten-Lauf (Abruf + Bau + Upload), fünfmal täglich
 # (c) by Roja 2026
 #
-# Termine (Berliner Zeit): 07:15, 08:15, 15:35, 23:00 – die App aktualisiert
-# jeweils 15 Minuten später. Ein Lauf dauert etwa 9–10 Minuten.
+# Termine (Berliner Zeit): 07:15, 08:15, 13:00, 15:35, 23:00 – die App
+# aktualisiert jeweils 15 Minuten später. Ein Lauf dauert etwa 9–10 Minuten.
 #
 # Ein Befehl, ohne Rückfragen, idempotent:
 #   GITHUB_TOKEN="..." /workspace/roja-daten/run_daily.sh
@@ -16,8 +16,9 @@
 # (Cache-Einträge bis 10 h alt werden übernommen, ältere neu geholt).
 #
 # Der Token wird nur aus der Umgebung gelesen und nirgends geschrieben.
-# Ergebnis: Branch `daten` (nur marketdata.json, ein Commit je Lauf),
-# Doku/Skripte auf `main`. Protokoll: run.log.
+# Ergebnis: Branch `daten` (nur marketdata.bin, AES-256-GCM verschlüsselt,
+# ein Commit je Lauf), Doku/Skripte auf `main`. Protokoll: run.log.
+# Schlüssel: secret/marketdata.key (bleibt lokal, nie im Repo/Log).
 set -euo pipefail
 cd "$(dirname "$0")"
 
