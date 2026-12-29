@@ -17,5 +17,5 @@ if [ -z "${GITHUB_TOKEN:-}" ]; then
 fi
 
 echo "=== $(date -u '+%Y-%m-%d %H:%M:%S UTC') Marktdaten-Lauf ==="
-python3 marketdata.py "$@"
+python3 marketdata.py --full-rule all "$@"
 python3 upload.py
