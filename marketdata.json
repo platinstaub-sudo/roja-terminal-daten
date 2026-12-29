@@ -1,7 +1,7 @@
 {
  "schema":"roja-terminal-marktdaten/1",
- "generatedAt":"2026-12-29T15:31:58Z",
- "generatedAtEpoch":1798558317,
+ "generatedAt":"2026-12-29T15:33:44Z",
+ "generatedAtEpoch":1798558422,
  "source":"Yahoo Finance (v8 chart, v10 quoteSummary; inoffiziell, verzögert); Stooq nur als Chart-Fallback",
  "universe":{"count":558,"retrieved":"2026-12-26"},
  "format":{"key":"Symbol-Schlüssel = yahooSymbol aus universe.json","t":"Tagesabstände: t[0]=0, t[i]=Tage seit dem vorherigen Balken; Tag i = fromDay + Summe(t[0..i]) (epochDay, Datum in Börsenzeitzone)","price":"ganzzahlig in Cent der Währung 'currency': Kurs = Wert / 100","v":"Stück in Tausend: Volumen = Wert * 1000; 0 = kein Volumen geliefert","history":"Spaltenarrays, aufsteigend nach t, letzte n Handelstage"},
