@@ -38,6 +38,9 @@ import requests
 
 LOOKBACK_H = 48
 MAX_ITEMS = 5
+# Obergrenze für alle Meldungen zusammen (Dateigröße): ~400 KB; darüber werden
+# zuerst die niedrigsten Schweregrade und dann die ältesten Meldungen entfernt.
+MAX_TOTAL_ITEMS = 1000
 SEARCH_NEWS_COUNT = 10
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/124.0 Safari/537.36")
