@@ -45,4 +45,10 @@ fi
 
 echo "=== $(date -u '+%Y-%m-%d %H:%M:%S UTC') Marktdaten-Lauf (Cache ${CACHE_HOURS} h) ===" | tee -a run.log
 python3 marketdata.py --full-rule all --cache-hours "$CACHE_HOURS" "$@" 2>&1 | tee -a run.log
+# Prüfung vor dem Upload: bei Problemen Abbruch (kein Klartext- oder Binär-Upload).
+if ! python3 validate.py marketdata.json 2>&1 | tee -a run.log; then
+  echo "FEHLER: validate.py hat Probleme gemeldet – kein Upload." | tee -a run.log
+  exit 4
+fi
+echo "[$(date '+%H:%M:%S')] validate.py: OK" | tee -a run.log
 python3 upload.py 2>&1 | tee -a run.log
