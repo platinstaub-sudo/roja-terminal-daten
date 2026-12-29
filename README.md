@@ -7,15 +7,17 @@ Kurse/OHLC, Fundamentaldaten, Analysten-Kursziele, Analysten-Revisionen und
 Quartalstermine für die 558 Symbole aus dem App-Universum (S&P 500,
 Nasdaq-100, DAX). Die Datei wird **fünfmal täglich** neu erzeugt.
 
-**Feste URL für die App (Branch `daten`):**
+**Feste URL für die App (Branch `daten`, verschlüsselt):**
 
 ```
-https://raw.githubusercontent.com/platinstaub-sudo/roja-terminal-daten/daten/marketdata.json
+https://raw.githubusercontent.com/platinstaub-sudo/roja-terminal-daten/daten/marketdata.bin
 ```
 
 Die Datei **ergänzt** die normalen Abrufe der App (Yahoo, Alpha Vantage, FMP,
-Finnhub), sie ersetzt sie nicht. Sie ist öffentlich lesbar, ohne Anmeldung
-und ohne API-Key.
+Finnhub), sie ersetzt sie nicht. Sie ist öffentlich abrufbar (ohne Anmeldung,
+ohne API-Key), liegt aber **verschlüsselt** vor (AES-256-GCM). Ohne Schlüssel
+ist nur ein Byte-Strom ohne lesbare Inhalte abrufbar; die App entschlüsselt
+die Datei mit dem eingebetteten Schlüssel (siehe „Verschlüsselung“).
 
 ## Wann die Datei neu kommt
 
@@ -30,6 +32,31 @@ und ohne API-Key.
 Ein Lauf dauert etwa 9–10 Minuten; die Datei ist also vor der jeweiligen
 App-Aktualisierung fertig. Der Zeitpunkt des letzten Stands steht in der
 Datei selbst (`generatedAt`, ISO-UTC, und `generatedAtEpoch`).
+
+## Verschlüsselung (`marketdata.bin`)
+
+Die Datei auf Branch `daten` ist das verschlüsselte JSON, Byte für Byte:
+
+| Bytes | Länge | Inhalt |
+|---|---|---|
+| 0–4 | 5 | Magic `ROJA1` (ASCII, `52 4F 4A 41 31`) |
+| 5–16 | 12 | Nonce, je Lauf zufällig (`os.urandom(12)`) |
+| 17 … n−17 | Klartextlänge | Ciphertext (AES-256-GCM, Klartext = `marketdata.json` als UTF-8) |
+| n−16 … n−1 | 16 | GCM-Tag (Standard-GCM, hängt am Ciphertext) |
+
+- AAD (authentifizierte Zusatzdaten) = Magic `ROJA1` (5 Bytes).
+- Kein Base64, kein Padding: Dateigröße = Klartextgröße + 33 Bytes.
+- Schlüssel: 32 Bytes (256 Bit) als Hex in `secret/marketdata.key` (nur lokal
+  auf dem Rechner des Betreibers, Verzeichnis 700, Datei 600; Pfad per
+  `MARKTDATA_KEY_FILE` überschreibbar). Der Schlüssel liegt **nicht** im
+  Repository, nicht in Logs und nicht in den Skripten.
+- Entschlüsseln (Kotlin/Android): `Cipher.getInstance("AES/GCM/NoPadding")`,
+  `GCMParameterSpec(128, nonce)` mit den Bytes 5–16, `updateAAD("ROJA1")`,
+  Schlüssel als `SecretKeySpec(key32, "AES")`; Tag wird automatisch geprüft.
+  Bei falschem Schlüssel oder veränderten Bytes schlägt das Entschlüsseln fehl
+  (AEAD-`BadPaddingException`), es kommt nie stiller Datenmüll heraus.
+- Prüfen auf dem Rechner: `python3 tools/encrypt.py decrypt marketdata.bin marketdata.json`
+  (Schlüssel aus `secret/marketdata.key` bzw. `$MARKTDATA_KEY_FILE`).
 
 ## Was drin ist
 
@@ -57,7 +84,7 @@ geschätzt oder aufgefüllt.
 | Branch | Inhalt | Ablage |
 |---|---|---|
 | `main` | `README.md`, `SCHEMA.md`, `tools/` | Doku und Skripte, per Contents-API |
-| `daten` | **nur** `marketdata.json` | je Lauf ein einzelner Commit ohne Eltern, per Force-Push |
+| `daten` | **nur** `marketdata.bin` (verschlüsselt) | je Lauf ein einzelner Commit ohne Eltern, per Force-Push |
 
 Der Branch `daten` enthält immer genau einen Stand (eine Datei, ein Commit).
 Alte Stände bleiben nicht als Historie liegen; das Repository wächst dadurch
@@ -69,6 +96,7 @@ nicht mit jedem Lauf. Die App liest ausschließlich die raw-URL oben.
 | `tools/marketdata.py` | Generator: Abruf (Drosselung, Cache-Reserve) + Bau der Datei |
 | `tools/upload.py` | Upload: Doku auf `main`, Datendatei als Orphan-Commit auf `daten` |
 | `tools/validate.py` | Prüfung der Datei (Struktur, OHLC, Abdeckung) |
+| `tools/encrypt.py` | Verschlüsselung/Entschlüsselung (`ROJA1`, AES-256-GCM) |
 | `tools/run_daily.sh` | ein kompletter Lauf in einem Befehl |
 
 ## Wie die Datei entsteht
@@ -95,6 +123,12 @@ existiert, steht das im Symbol unter `errors` mit Cache-Zeitstempel
 („Abruf fehlgeschlagen; Daten aus Cache (Abruf …)“) – nichts wird als frisch
 ausgegeben, was alt ist.
 
+Am Ende des Laufs verschlüsselt `upload.py` das lokale `marketdata.json`
+(bleibt als Zwischenprodukt liegen) mit dem Schlüssel aus
+`secret/marketdata.key` zu `marketdata.bin` und lädt nur diese auf den Branch
+`daten`; fehlt der Schlüssel, bricht der Upload ab und es wird nichts
+hochgeladen. Im Klartext geht die Datei nicht ins Repository.
+
 Der Lauf ist ohne Rückfragen lauffähig und idempotent: unveränderte Dateien
 werden nicht erneut hochgeladen, ein zweiter Lauf zur selben Minute startet
 nicht parallel (Lock-Datei), am Ende stehen Zeitstempel, Dateigröße und
@@ -104,7 +138,7 @@ im Repo) und `run.log`.
 ## Abdeckung und Grenzen (Lauf vom 2026-12-29)
 
 - **558 von 558 Symbolen** mit Kurshistorie, Kurs und Fundamentaldaten;
-  0 Symbole mit Fehlereintrag. Dateigröße 5,58 MB.
+  0 Symbole mit Fehlereintrag. Dateigröße 5,58 MB im Klartext (5.582.405 Bytes), verschlüsselt 5.582.438 Bytes.
 - Kursziel: 554 von 558 (ohne ERIE, FOX, L, NWS). EPS-Schätzungen: 556,
   Quartalstermin: 557.
 - Rating-Änderungen: 514 von 558 – bei US-Werten 503 von 518, bei DAX-Werten
