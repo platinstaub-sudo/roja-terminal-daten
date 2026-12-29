@@ -54,7 +54,8 @@ geschätzt oder aufgefüllt.
 Quellen sind **kostenlos und ohne API-Key**: Yahoo Finance (v8 `chart` für
 Tageskerzen, v10 `quoteSummary` für Fundamentaldaten, Analysten, Revisionen,
 Quartalstermine) und – nur falls Yahoo gar keine Kerzen liefert – Stooq als
-CSV-Fallback. Abgerufen wird gedrosselt (ca. 1,3 s je Symbol), mit Cache
+CSV-Fallback (Stooq liefert derzeit eine JavaScript-Prüfseite statt CSV; der
+Fallback ist deshalb praktisch nicht nutzbar, im Lauf 12/2026: 0 Symbole). Abgerufen wird gedrosselt (ca. 1,3 s je Symbol), mit Cache
 (10 h) und Wiederholung bei HTTP 429; ein Tageslauf über alle 558 Symbole
 dauert etwa 10 Minuten und braucht rund 1.100 Anfragen.
 
