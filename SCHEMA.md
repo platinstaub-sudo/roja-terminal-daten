@@ -17,6 +17,9 @@ Live-Verbindung.
   13:15, 15:50, 23:15). Den Stand nennt `generatedAt`.
 - Quelle: Yahoo Finance (v8 `chart`, v10 `quoteSummary`, inoffiziell und
   verzögert); Stooq nur als Chart-Fallback, wenn Yahoo keine Tageskerzen liefert.
+  News-Block: Yahoo-Finance-Suche (`v1/finance/search`, `newsCount=10`) und –
+  wenn die Suche nichts liefert – Yahoos News-RSS je Symbol (deutsch für
+  `.DE`-Werte, englisch für US-Werte).
 - Einheiten: Beträge in der jeweiligen Währung, Anteile als Dezimalbruch
   (0,094 = 9,4 %); nur Felder mit `Pct` sind Prozent.
 - **Fehlende Felder = keine Daten.** Es wird nichts geschätzt oder aufgefüllt.
@@ -68,7 +71,7 @@ val json = String(cipher.doFinal(ct), Charsets.UTF_8)   // wirft bei falschem Sc
   "universe": { "count": 558, "retrieved": "2026-12-26" },
   "format": { ... },                         // Kurzbeschreibung der Kodierung
   "history": { "barsFull": 250, "barsCompact": 110, "fullRule": "all" },
-  "counts": { "symbols": 558, "withHistory": 558, ... },
+  "counts": { "symbols": 558, "withHistory": 558, ..., "withNews": 0, "withNewsHigh": 0, ... },
   "symbols": {
     "ADS.DE": { ... },                       // Schlüssel = yahooSymbol
     "AAPL": { ... }
@@ -250,10 +253,66 @@ Rating-Historie liefert (bei US-Werten fast immer, bei `.DE`-Werten selten).
 Der Termin kann in der Vergangenheit liegen, wenn Yahoo ihn noch nicht
 aktualisiert hat – die App sollte `earningsDate >= heute` prüfen.
 
+### News-Block `news` und `newsCount` (Schlagzeilen, auf Ernstes gefiltert)
+
+Je Lauf werden für **alle 558 Symbole** die Schlagzeilen der letzten
+**48 Stunden** geholt und auf ernste Ereignisse gefiltert. Nur Treffer landen
+in der Datei; normale Berichte, Kurskommentare und Analysten-Bestätigungen
+werden weggelassen, damit die Datei klein bleibt.
+
+| Feld | Typ | Bedeutung |
+|---|---|---|
+| `newsCount` | int | Anzahl aller Schlagzeilen der letzten 48 Stunden für dieses Symbol (vor dem Ernst-Filter, Dubletten entfernt); `0` = keine Schlagzeile gefunden |
+| `news` | array | max. **5** relevante Meldungen, nur wenn mindestens eine Treffer war (sonst fehlt das Feld) |
+
+`news[]`-Eintrag (neueste zuerst; bei mehr als 5 Treffern zuerst die schwersten):
+
+| Feld | Typ | Bedeutung |
+|---|---|---|
+| `t` | int | Veröffentlichungszeitpunkt, Unix-Sekunden (UTC) |
+| `titel` | string | Schlagzeile im Originaltext (max. 200 Zeichen) |
+| `quelle` | string | Verlag (z. B. `Reuters`, `24/7 Wall St.`); beim RSS-Feed, der keinen Verlag nennt, der Host der Meldung (z. B. `Yahoo Finance`) |
+| `url` | string | Link zur Meldung, ohne Tracking-Parameter (`?…` entfernt); kann leer sein |
+| `kategorie` | string | siehe Tabelle unten |
+| `schwere` | string | `hoch`, `mittel`, `niedrig` |
+| `richtung` | string | `negativ`, `positiv`, `neutral` |
+
+Kategorien (erste passende Regel gewinnt, schwerste zuerst; erkannt werden
+deutsche und englische Schlagzeilen):
+
+| `kategorie` | `schwere` | `richtung` | erkannt an z. B. |
+|---|---|---|---|
+| `insolvenz` | hoch | negativ | Insolvenz, Insolvenzantrag, Pleite, Chapter 11, stark verschuldet |
+| `bilanzskandal` | hoch | negativ | Bilanzskandal, Bilanzfälschung, Betrug(sverdacht), Restatement, Unregelmäßigkeiten, SEC probe |
+| `gewinnwarnung` | hoch | negativ | Gewinnwarnung, profit warning, earnings warning |
+| `verlustwarnung` | hoch | negativ | Verlustwarnung, warns of loss, expects loss, rote Zahlen |
+| `ausblick-zurueckgezogen` | hoch | negativ | Ausblick/Prognose zurückgezogen, withdraws guidance, zieht Ausblick zurück |
+| `dividendenkuerzung` | hoch | negativ | Dividendenkürzung, Dividende gekürzt/gestrichen/ausgesetzt, cuts/suspends dividend |
+| `prognose-gesenkt` | hoch | negativ | Prognose gesenkt, senkt Prognose, cuts/lowers outlook/guidance |
+| `umsatz-einbruch` | hoch | negativ | Umsatz bricht ein/fällt/verfehlt, revenue plunges/misses |
+| `gewinn-einbruch` | hoch | negativ | Gewinn bricht ein/fällt, verfehlte Zahlen, profit plunges, earnings miss |
+| `chef-abgang` | hoch | negativ | CEO/CFO/Chef tritt zurück oder geht, steps down, resigns, Aufhebungsvereinbarung |
+| `rueckruf` | mittel | negativ | Rückruf, Produktionsstopp, ruft … zurück, recall, halts production |
+| `kapitalerhoehung` | mittel | negativ | Kapitalerhöhung, Verwässerung, share offering, dilution, issues new shares |
+| `kartellblockade` | mittel | negativ | Kartellamt prüft/blockiert, antitrust, blockiert Fusion/Übernahme |
+| `klage` | mittel | negativ | Sammelklage, Klage, Ermittlung, Untersuchung, Razzia, lawsuit, probe, investigation |
+| `herabstufung` | mittel | negativ | herabgestuft, senkt … auf 'Hold'/'Sell', downgrade, rät zum Verkauf |
+| `uebernahme` | mittel | positiv | Übernahme, Übernahmeangebot, übernimmt/übernehmen, Fusion, acquires, merger, buyout |
+| `fuehrungswechsel` | niedrig | neutral | neuer CEO/CFO/Finanzchef, ernennt, appoints new CEO |
+| `kursziel-gesenkt` | niedrig | negativ | Kursziel gesenkt, senkt Kursziel, cuts price target, Ziel runter |
+
+Grenzen: Der Filter arbeitet nur auf **Schlagzeilen** (kein Artikeltext).
+Eine ernste Nachricht, die nur im Text steht oder ungewöhnlich formuliert ist,
+kann fehlen; ein Treffer kann im Einzelfall übertrieben sein (z. B. nennt eine
+Kommentar-Schlagzeile „merger talks“ eines anderen Unternehmens). `news` fehlt
+auch dann, wenn es in 48 Stunden keine Schlagzeile gab oder der Abruf scheiterte
+– im letzteren Fall steht `errors.news` am Symbol. Für `.DE`-Werte ist der
+deutsche RSS-Feed oft dünn (an ruhigen Tagen wenige Meldungen je Symbol).
+
 ### Fehlerhinweis
 
 `errors` erscheint nur, wenn ein Datenblock in diesem Lauf nicht geladen
-werden konnte: `{"chart": "HTTP 404", "summary": "..."}`. Fehlen dann Felder,
+werden konnte: `{"chart": "HTTP 404", "summary": "...", "news": "HTTP 429 (Drosselung)"}`. Fehlen dann Felder,
 fehlen sie nur für dieses Symbol; alle anderen Symbole sind davon unberührt.
 Konnte ein Block nicht frisch geladen werden, existiert aber noch der Stand
 eines früheren Laufs, wird dieser geliefert und der Eintrag sagt es:
