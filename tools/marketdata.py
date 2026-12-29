@@ -741,13 +741,6 @@ def build(items, cache_dir: str, bars_full: int, bars_compact: int,
             rec.setdefault("errors", {})["summary"] = "kein Fundamentalabruf (Yahoo)"
         for block, msg in ((fetch_errors or {}).get(sym) or {}).items():
             rec.setdefault("errors", {})[block] = msg
-        # --- News-Block (nur Meldungen mit Treffer in der Filterliste; ehrlich leer bei Fehler)
-        raw_news = newsmod.news_cache_read(cache_dir, sym)
-        if raw_news is not None:
-            news_list, news_count = newsmod.build_news(raw_news, now)
-            rec["newsCount"] = news_count
-            if news_list:
-                rec["news"] = news_list
         symbols[sym] = rec
         counts["symbols"] += 1
         if "history" in rec:
@@ -770,14 +763,40 @@ def build(items, cache_dir: str, bars_full: int, bars_compact: int,
             counts["withEstimates"] += 1
         if "earningsDate" in rec:
             counts["withEarningsDate"] += 1
-        if rec.get("news"):
-            counts["withNews"] += 1
-            if any(n.get("schwere") == "hoch" for n in rec["news"]):
-                counts["withNewsHigh"] += 1
         if "errors" in rec:
             counts["withErrors"] += 1
         if qs is None:
             missing["summary"].append(sym)
+
+    # --- News-Block: nur Meldungen mit Treffer in der Filterliste; ehrlich leer bei Fehler
+    news_all = []
+    for sym, rec in symbols.items():
+        raw_news = newsmod.news_cache_read(cache_dir, sym)
+        if raw_news is None:
+            continue
+        news_list, news_count = newsmod.build_news(raw_news, now)
+        rec["newsCount"] = news_count
+        if news_list:
+            rec["news"] = news_list
+            for n in news_list:
+                news_all.append((sym, n["t"], n["titel"], newsmod.SEV_RANK.get(n["schwere"], 0)))
+    if len(news_all) > newsmod.MAX_TOTAL_ITEMS:
+        # Dateigröße deckeln: schwerste und neueste behalten
+        news_all.sort(key=lambda x: (-x[3], -x[1]))
+        keep = {(x[0], x[1], x[2]) for x in news_all[:newsmod.MAX_TOTAL_ITEMS]}
+        for sym, rec in symbols.items():
+            if "news" in rec:
+                kept = [n for n in rec["news"] if (sym, n["t"], n["titel"]) in keep]
+                if kept:
+                    rec["news"] = kept
+                else:
+                    rec.pop("news", None)
+        log(f"News gedeckelt: {len(news_all)} Meldungen -> {newsmod.MAX_TOTAL_ITEMS}")
+    for sym, rec in symbols.items():
+        if rec.get("news"):
+            counts["withNews"] += 1
+            if any(n.get("schwere") == "hoch" for n in rec["news"]):
+                counts["withNewsHigh"] += 1
 
     meta = {
         "schema": SCHEMA_ID,
