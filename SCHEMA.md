@@ -1,0 +1,249 @@
+# Marktdaten-Datei – Schema (`roja-terminal-marktdaten/1`)
+
+Externe Ergänzung für **Roja-Terminal**: eine JSON-Datei mit Kursdaten,
+Fundamentaldaten, Analysten-Kurszielen, Analysten-Revisionen und
+Quartalsterminen für alle Symbole aus `universe.json` (S&P 500, Nasdaq-100,
+DAX). Die Datei ergänzt die normalen Abrufe der App (Yahoo, Alpha Vantage,
+FMP, Finnhub) – sie ersetzt sie nicht und ist kein Ersatz für eine
+Live-Verbindung.
+
+- URL: `https://raw.githubusercontent.com/platinstaub-sudo/roja-terminal-daten/main/marketdata.json`
+- Quelle: Yahoo Finance (v8 `chart`, v10 `quoteSummary`, inoffiziell und
+  verzögert); Stooq nur als Chart-Fallback, wenn Yahoo keine Tageskerzen liefert.
+- Einheiten: Beträge in der jeweiligen Währung, Anteile als Dezimalbruch
+  (0,094 = 9,4 %); nur Felder mit `Pct` sind Prozent.
+- **Fehlende Felder = keine Daten.** Es wird nichts geschätzt oder aufgefüllt.
+  Fehlt ein Feld, liefert die Quelle es für dieses Symbol nicht. Konnte ein
+  ganzer Datenblock in diesem Lauf nicht geladen werden, steht das in `errors`.
+
+## Aufbau der Datei
+
+```
+{
+  "schema": "roja-terminal-marktdaten/1",
+  "generatedAt": "2026-12-29T15:31:58Z",     // ISO-8601, UTC
+  "generatedAtEpoch": 1798558318,            // Unix-Sekunden
+  "source": "Yahoo Finance (v8 chart, v10 quoteSummary; inoffiziell, verzögert); Stooq nur als Chart-Fallback",
+  "universe": { "count": 558, "retrieved": "2026-12-26" },
+  "format": { ... },                         // Kurzbeschreibung der Kodierung
+  "history": { "barsFull": 250, "barsCompact": 110, "fullRule": "dax_multi" },
+  "counts": { "symbols": 558, "withHistory": 558, ... },
+  "symbols": {
+    "ADS.DE": { ... },                       // Schlüssel = yahooSymbol
+    "AAPL": { ... }
+  }
+}
+```
+
+- **Schlüssel in `symbols` = `yahooSymbol`** aus `app/src/main/assets/universe.json`
+  (inkl. `.DE`/`.PA`-Suffix, z. B. `BRK-B`). Das Anzeigesymbol steht in `symbol`.
+- Eine Zeile pro Symbol (kompakt, ohne Zeilenumbrüche innerhalb eines Symbols).
+- `counts` = Abdeckung dieses Laufs.
+
+## Symbol-Datensatz (flach, Felder direkt am Symbol)
+
+### Identität und Handelsplatz
+
+| Feld | Typ | Bedeutung |
+|---|---|---|
+| `symbol` | string | Anzeigesymbol aus `universe.json` (z. B. `BRK.B`, `SAP.DE`) |
+| `name` | string | Anzeigename aus `universe.json` |
+| `currency` | string | ISO-Währung des Kurses (`EUR`, `USD`, …) |
+| `exchange` | string | Handelsplatz, z. B. `XETRA`, `NasdaqGS`, `NYSE` |
+| `priceSource` | string | Quellenbezeichnung der Kursdaten: `Yahoo Finance Chart (inoffiziell, verzögert)` oder `Stooq (Fallback, Tageskerzen)` |
+
+### Aktueller Kurs (letzter Handelstag, verzögert)
+
+| Feld | Typ | Einheit | Bedeutung |
+|---|---|---|---|
+| `price` | number | Währung | letzter Kurs (`regularMarketPrice`) |
+| `prevClose` | number | Währung | Vortagesschluss |
+| `open`, `dayHigh`, `dayLow` | number | Währung | Tagesspanne des letzten Handelstags |
+| `volume` | int | Stück | Volumen des letzten Handelstags |
+| `marketTime` | int | Unix-Sekunden | Zeitstempel des Kurses |
+| `week52High`, `week52Low` | number | Währung | 52-Wochen-Spanne |
+
+### Kurshistorie `history` (Tageskerzen, kompakt)
+
+Spaltenarrays statt Objekten je Tag, aufsteigend nach Datum, **unbereinigt
+(kein Split-/Dividenden-Adjustment)**, letzte `n` Handelstage:
+
+| Feld | Typ | Bedeutung |
+|---|---|---|
+| `n` | int | Anzahl Balken: 250 für DAX-Werte und Titel in zwei Indizes (S&P 500 + Nasdaq-100), sonst 110 |
+| `fromDay`, `toDay` | int | erster/letzter Tag als **epochDay** (Tage seit 1970-01-01, Datum in Börsenzeitzone) |
+| `t` | int[] | **Tagesabstände**: `t[0] = 0`, `t[i]` = Tage seit dem vorherigen Balken. Tag i = `fromDay` + Summe `t[0..i]` |
+| `o`, `h`, `l`, `c` | int[] | Open/High/Low/Close **in Cent** der Währung `currency`: Kurs = Wert / 100 |
+| `v` | int[] | Volumen **in Tausend Stück**: Volumen = Wert × 1000; `0` = kein Volumen geliefert |
+
+Kotlin-Beispiel (org.json):
+
+```kotlin
+val h = sym.getJSONObject("history")
+val t = h.getJSONArray("t"); val o = h.getJSONArray("o"); val hi = h.getJSONArray("h")
+val lo = h.getJSONArray("l"); val c = h.getJSONArray("c"); val v = h.getJSONArray("v")
+var day = h.getLong("fromDay")
+val bars = (0 until h.getInt("n")).map { i ->
+    day += t.getInt(i)                       // t[0] = 0 -> erster Tag = fromDay
+    Bar(
+        epochSeconds = LocalDate.ofEpochDay(day).atStartOfDay(ZoneOffset.UTC).toEpochSecond(),
+        open = o.getInt(i) / 100.0, high = hi.getInt(i) / 100.0,
+        low = lo.getInt(i) / 100.0, close = c.getInt(i) / 100.0,
+        volume = v.getLong(i) * 1000L
+    )
+}
+```
+
+Hinweise: Der letzte Balken kann der **laufende Handelstag** sein (Teilkerze,
+Volumen unvollständig). Liefert Yahoo für diesen Balken ein High unter dem
+Open oder ein Low über dem Close (kommt vor), wird nur dort
+`high = max(o,h,l,c)` bzw. `low = min(o,h,l,c)` gesetzt; abgeschlossene Tage
+bleiben unverändert. `t` ist das Kalenderdatum der Börsensitzung.
+
+### Fundamentaldaten (Bewertung, Wachstum, Profitabilität, Bilanz)
+
+Alle Beträge in `financialCurrency` (US-Werte USD, DAX-Werte EUR).
+
+| Feld | Typ | Einheit | Bedeutung |
+|---|---|---|---|
+| `marketCap` | int | Währung | Marktkapitalisierung |
+| `enterpriseValue` | int | Währung | Unternehmenswert |
+| `trailingPE` | number | Vielfaches | KGV auf Basis der letzten 12 Monate (fehlt bei Verlust) |
+| `forwardPE` | number | Vielfaches | KGV auf Basis der Analystenschätzung |
+| `pegRatio` | number | Vielfaches | PEG-Verhältnis (Yahoo-Definition) |
+| `priceToBook` | number | Vielfaches | KBV |
+| `priceToSales` | number | Vielfaches | KUV (Umsatz der letzten 12 Monate) |
+| `trailingEps` | number | Währung/Aktie | Gewinn je Aktie, letzte 12 Monate |
+| `forwardEps` | number | Währung/Aktie | erwarteter Gewinn je Aktie |
+| `bookValue` | number | Währung/Aktie | Buchwert je Aktie |
+| `totalRevenue` | int | Währung | Umsatz (letzte 12 Monate) |
+| `grossProfits` | int | Währung | Bruttogewinn |
+| `ebitda` | int | Währung | EBITDA |
+| `netIncome` | int | Währung | Nettogewinn (anteilig Stammaktionäre) |
+| `freeCashflow` | int | Währung | freier Cashflow |
+| `operatingCashflow` | int | Währung | operativer Cashflow |
+| `revenueGrowth` | number | Anteil | Umsatzwachstum (Jahr) |
+| `earningsGrowth` | number | Anteil | Gewinnwachstum (Jahr) |
+| `earningsQuarterlyGrowth` | number | Anteil | Gewinnwachstum gegenüber Vorjahresquartal |
+| `profitMargins` | number | Anteil | Nettomarge |
+| `operatingMargins` | number | Anteil | operative Marge |
+| `grossMargins` | number | Anteil | Bruttomarge |
+| `returnOnEquity` | number | Anteil | Eigenkapitalrendite |
+| `returnOnAssets` | number | Anteil | Gesamtkapitalrendite |
+| `debtToEquity` | number | Prozent | Verschuldungsgrad (Yahoo: 89,85 = 89,85 %) |
+| `currentRatio` | number | Vielfaches | Liquidität 3. Grades |
+| `beta` | number | Vielfaches | Beta (5 Jahre, monatlich) |
+| `sharesOutstanding` | int | Stück | ausstehende Aktien |
+| `floatShares` | int | Stück | Streubesitz |
+| `averageVolume` | int | Stück | durchschnittliches Tagesvolumen (3 Monate) |
+| `financialCurrency` | string | ISO | Währung der Fundamentaldaten |
+
+### Dividende
+
+| Feld | Typ | Einheit | Bedeutung |
+|---|---|---|---|
+| `dividendYieldPct` | number | **Prozent** | Dividendenrendite, z. B. `1.72` = 1,72 %; `0` = zahlt keine Dividende |
+| `dividendRate` | number | Währung/Aktie | Jahresbetrag je Aktie; `0` = keine Dividende |
+| `payoutRatio` | number | Anteil | Ausschüttungsquote |
+| `exDividendDate` | int | Unix-Sekunden | Ex-Dividenden-Termin |
+| `dividendDate` | int | Unix-Sekunden | Auszahlungstermin (falls Yahoo ihn liefert) |
+
+### Analysten: Kursziel und Konsens
+
+| Feld | Typ | Einheit | Bedeutung |
+|---|---|---|---|
+| `targetPrice` | number | `targetCurrency` | mittleres Analysten-Kursziel (Yahoo `targetMeanPrice`) |
+| `targetMedian`, `targetHigh`, `targetLow` | number | `targetCurrency` | Median, Höchst-, Tiefstziel |
+| `targetCurrency` | string | ISO | Währung der Kursziele |
+| `analystCount` | int | Anzahl | Anzahl der Analysten |
+| `recommendationKey` | string | – | `strongbuy`, `buy`, `hold`, `underperform`, `sell`, `none` |
+| `recommendationMean` | number | 1–5 | Empfehlungsschnitt (1 = Strong Buy, 5 = Strong Sell) |
+| `strongBuy`, `buy`, `hold`, `sell`, `strongSell` | int | Anzahl | Rating-Verteilung des jüngsten Monats |
+| `ratingsPeriod` | string | – | Zeitfenster der Verteilung, z. B. `0m` (aktueller Monat) |
+
+### Analysten-Revisionen
+
+| Feld | Typ | Einheit | Bedeutung |
+|---|---|---|---|
+| `upgrades30d`, `downgrades30d` | int | Anzahl | Rating-Hoch-/Herabstufungen der letzten 30 Tage |
+| `upgrades90d`, `downgrades90d` | int | Anzahl | dasselbe für 90 Tage |
+| `ratings` | array | – | die letzten Rating-Änderungen (max. 5, letzte 60 Tage, nur echte Änderungen) |
+| `estimates` | object | – | EPS-Schätzungen und EPS-Revisionen je Zeitraum (siehe unten) |
+
+Die Zähler `upgrades*`/`downgrades*` gibt es nur, wenn Yahoo eine
+Rating-Historie liefert (bei US-Werten fast immer, bei `.DE`-Werten selten).
+
+`ratings[]`-Eintrag:
+
+| Feld | Typ | Bedeutung |
+|---|---|---|
+| `d` | int | Tag als epochDay (wie `history.fromDay`) |
+| `firm` | string | Analystenhaus |
+| `from`, `to` | string | bisheriges/neues Rating im Originaltext (z. B. `Buy`, `Overweight`, `Hold`) |
+| `a` | string | Aktion: `up` (Upgrade), `down` (Downgrade), `init` (Neubewertung), `main` (bestätigt), `reit` (wiederholt) |
+| `pt` | number | neues Kursziel (falls genannt) |
+| `ptPrev` | number | vorheriges Kursziel (falls genannt; `0` = keines vorhanden) |
+
+`estimates` – Schlüssel sind Yahoos Zeiträume: `0q` (aktuelles Quartal),
+`+1q` (nächstes Quartal), `0y` (aktuelles Geschäftsjahr), `+1y` (nächstes Geschäftsjahr):
+
+| Feld | Typ | Einheit | Bedeutung |
+|---|---|---|---|
+| `endDate` | string | ISO-Datum | Ende des Zeitraums |
+| `eps` | number | Währung/Aktie | durchschnittliche EPS-Schätzung |
+| `epsGrowth` | number | Anteil | erwartetes EPS-Wachstum |
+| `analysts` | int | Anzahl | Anzahl der EPS-Schätzer |
+| `epsTrend` | object | – | `cur`, `d30`, `d90`: EPS-Schätzung heute / vor 30 / vor 90 Tagen |
+| `revUp7`, `revDown7` | int | Anzahl | EPS-Schätzungen, die in 7 Tagen nach oben/unten revidiert wurden |
+| `revUp30`, `revDown30` | int | Anzahl | dasselbe für 30 Tage |
+| `revUp90`, `revDown90` | int | Anzahl | dasselbe für 90 Tage (liefert Yahoo selten) |
+
+### Quartalstermin
+
+| Feld | Typ | Einheit | Bedeutung |
+|---|---|---|---|
+| `earningsDate` | int | Unix-Sekunden | nächster Quartalstermin (Datum der Veröffentlichung) |
+| `earningsDateEnd` | int | Unix-Sekunden | nur wenn Yahoo einen Zeitraum (zwei Termine) nennt |
+| `earningsDateIsEstimate` | bool | – | `true` = Termin ist geschätzt, nicht bestätigt |
+
+Der Termin kann in der Vergangenheit liegen, wenn Yahoo ihn noch nicht
+aktualisiert hat – die App sollte `earningsDate >= heute` prüfen.
+
+### Fehlerhinweis
+
+`errors` erscheint nur, wenn ein Datenblock in diesem Lauf nicht geladen
+werden konnte: `{"chart": "HTTP 404", "summary": "..."}`. Fehlen dann Felder,
+fehlen sie nur für dieses Symbol; alle anderen Symbole sind davon unberührt.
+
+## Zuordnung zu den App-Klassen (`Models.kt`)
+
+| App-Feld | Datei-Feld |
+|---|---|
+| `ScanResult.currency` / `exchange` | `currency` / `exchange` |
+| `ScanResult.priceSource` | `priceSource` |
+| `ScanResult.fetchedAtEpochSeconds` | `generatedAtEpoch` (Datei-Stand) |
+| `AnalystTargetInfo.targetPrice` / `currency` | `targetPrice` / `targetCurrency` |
+| `AnalystTargetInfo.strongBuy` … `strongSell`, `analystCount` | `strongBuy` … `strongSell`, `analystCount` |
+| `AnalystConsensus` | `strongBuy`, `buy`, `hold`, `sell`, `strongSell`, `ratingsPeriod` |
+| `DividendInfo.yieldPct` | `dividendYieldPct` |
+| `DividendInfo.exDateEpochSeconds` / `payDateEpochSeconds` | `exDividendDate` / `dividendDate` |
+| `DividendInfo.annualAmountPerShare` / `amountCurrency` | `dividendRate` / `financialCurrency` |
+| `Bar` (`domain/Indicators.kt`) | `history.t/o/h/l/c/v` (siehe Dekodier-Beispiel) |
+| `ScanResult.analysis` / `score` / `story` / `spritstand` | werden weiterhin lokal aus den Tageskerzen berechnet – nicht Teil dieser Datei |
+
+## Abdeckung (Lauf vom 2026-12-29) und Grenzen
+
+- **558 von 558 Symbolen** mit Kurshistorie, Kurs und Fundamentaldaten;
+  0 Symbole mit Fehlereintrag.
+- Historie: 125 Symbole mit 250 Handelstagen (DAX + Titel in zwei Indizes),
+  433 mit 110 Handelstagen. Für SMA 200 bei den 433 bleibt der normale
+  Yahoo-Abruf der App nötig.
+- Kursziel: 554 von 558 (ohne: ERIE, FOX, L, NWS).
+- EPS-Schätzungen/Revisionen: 556; Quartalstermin: 557 (ohne ANT).
+- Rating-Änderungen: 514 von 558 – bei US-Werten 503 von 518, bei DAX-Werten
+  nur 1 von 40, weil Yahoo für `.DE`-Symbole meist keine Rating-Historie hat.
+  Kursziele, Konsens und EPS-Schätzungen liegen für die DAX-Werte vollständig vor.
+- KGV fehlt bei 29 Symbolen (Verlust oder Quelle ohne KGV), `earningsGrowth`
+  bei 51 (davon viele DAX-Werte ohne Vorjahresvergleich).
+- Kurse **unbereinigt** und **inoffiziell/verzögert** (Yahoo, meist 15–20 min).
+- Reine Datenbereitstellung, keine Anlageempfehlung.
