@@ -5,10 +5,17 @@ Roja-Terminal – externe Marktdaten-Datei (marketdata.json)
 (c) by Roja 2026
 
 Erzeugt eine kompakte JSON-Datei je Symbol aus dem Universum der App
-(S&P 500, Nasdaq-100, DAX). Quellen: Yahoo Finance (inoffiziell, verzögert,
+(S&P 500, Nasdaq-100, DAX, MDAX, SDAX, TecDAX, Depot). Quellen: Yahoo Finance (inoffiziell, verzögert,
 kostenlos, ohne API-Key): v8 chart (Tages-OHLC) und v10 quoteSummary
 (Fundamentaldaten, Analysten-Kursziel, Ratings, EPS-Revisionen, Quartalstermin).
 Stooq dient nur als Chart-Fallback, wenn Yahoo gar keine Tageskerzen liefert.
+
+Kursreihen werden vor der Ausgabe geprüft (check_history_quality): über 20 %
+identische Schlusskurse, über 30 % Tage ohne Volumen (nur Aktien) oder ein
+Tagessprung über 40 % ohne echten Vorgänger gelten als unbrauchbar. Dann greift
+die im Universum hinterlegte Ersatzlinie "historyFrom" (Kerzen, Kurs, Währung
+und priceSource von dort; Fundamentaldaten weiter vom Original), sonst wird die
+Historie weggelassen und in errors.history sowie historyCheck vermerkt.
 
 Ablauf eines Laufs:
   1. Rohdaten je Symbol abrufen und in cache/ ablegen (gzip). Innerhalb von
@@ -66,6 +73,16 @@ SUMMARY_MODULES = ",".join([
 
 PRICE_SOURCE_YAHOO = "Yahoo Finance Chart (inoffiziell, verzögert)"
 PRICE_SOURCE_STOOQ = "Stooq (Fallback, Tageskerzen)"
+PRICE_SOURCE_REPLACED = ("Yahoo Finance Chart {alt} (Ersatzreihe; "
+                         "Originalreihe {sym} unbrauchbar)")
+
+# Prüfung kaputter Kursreihen (Schwellen laut Vorgabe)
+HISTORY_FLAT_MAX = 0.20        # Anteil identischer Schlusskurse
+HISTORY_ZEROVOL_MAX = 0.30     # Anteil Tage mit Volumen 0 (nur Aktien, nicht ETFs/Indizes)
+HISTORY_JUMP_MAX = 0.40        # einzelner Tagessprung
+HISTORY_JUMP_GAP_DAYS = 7      # Vorgänger fehlt: mehr als so viele Tage Lücke
+HISTORY_STALE_RUN = 3          # Vorgänger eingefroren: so viele gleiche Schlusskurse in Folge
+FUND_LIKE_TYPES = ("ETF", "INDEX", "MUTUALFUND", "CURRENCY", "CRYPTOCURRENCY", "FUTURE")
 
 # Rating-Änderungen: Zähler für 30/90 Tage, Liste nur die letzten N Tage, max. M Einträge
 RATINGS_LIST_DAYS = 60
@@ -357,6 +374,7 @@ def fetch_all(items, cache_dir: str, cache_hours: float, limit: int | None,
               skip_summary: bool = False) -> dict:
     yahoo = Yahoo()
     stats = {"chart": 0, "chart_cached": 0, "chart_fail": 0, "chart_stooq": 0,
+             "chart_alt": 0, "chart_alt_cached": 0, "chart_alt_fail": 0,
              "summary": 0, "summary_cached": 0, "summary_fail": 0}
     todo = items[:limit] if limit else items
     errors = {}
@@ -410,6 +428,28 @@ def fetch_all(items, cache_dir: str, cache_hours: float, limit: int | None,
             log(f"  Abruf {i}/{len(todo)} · chart neu {stats['chart']} cache {stats['chart_cached']} "
                 f"fehlt {stats['chart_fail']} · summary neu {stats['summary']} cache {stats['summary_cached']} "
                 f"fehlt {stats['summary_fail']} · {el/60:.1f} min · Pause {yahoo.summary_pacer.interval:.2f}s")
+    # --- Ersatzlinien (historyFrom): nur Chart, kein quoteSummary
+    seen = {it["yahooSymbol"] for it in todo}
+    alts = []
+    for it in todo:
+        a = it.get("historyFrom")
+        if a and a not in seen:
+            seen.add(a)
+            alts.append(a)
+    for a in alts:
+        if cache_read(cache_dir, "chart", a, cache_hours) is not None:
+            stats["chart_alt_cached"] += 1
+            continue
+        status, body, err = yahoo.chart(a)
+        if status == 200 and isinstance(body, dict) and (body.get("chart") or {}).get("result"):
+            cache_write(cache_dir, "chart", a, body)
+            stats["chart_alt"] += 1
+        else:
+            stats["chart_alt_fail"] += 1
+            errors.setdefault(a, {})["chart"] = "Ersatzreihe: " + (err or "kein Ergebnis")
+    if alts:
+        log(f"Ersatzlinien: {len(alts)} · neu {stats['chart_alt']} · Cache {stats['chart_alt_cached']} · "
+            f"fehlgeschlagen {stats['chart_alt_fail']}")
     stats["throttle_events"] = yahoo.throttle_events
     stats["errors"] = errors
     return stats
@@ -481,6 +521,87 @@ def parse_history(chart: dict, max_bars: int, price_dec: int = 2):
         "t": t_arr, "o": o_arr, "h": h_arr, "l": l_arr, "c": c_arr, "v": v_arr,
     }
     return hist, meta
+
+
+def summary_quote_type(qs: dict | None) -> str | None:
+    """quoteType aus quoteSummary (EQUITY, ETF, INDEX, ...), sonst None."""
+    if not isinstance(qs, dict):
+        return None
+    res = (qs.get("quoteSummary") or {}).get("result") or []
+    if not res:
+        return None
+    qt = ((res[0].get("price") or {}).get("quoteType") or "").strip().upper()
+    return qt or None
+
+
+def is_fund_like(item: dict | None, quote_type: str | None = None) -> bool:
+    """ETFs, Indizes und Fonds: dort ist Volumen 0 normal (kein Ausschlussgrund)."""
+    if (quote_type or "").upper() in FUND_LIKE_TYPES:
+        return True
+    name = ((item or {}).get("name") or "").lower()
+    return any(w in name for w in (" etf", "etf ", "index", "fonds"))
+
+
+def check_history_quality(hist: dict | None, item: dict | None = None,
+                          quote_type: str | None = None) -> list[dict]:
+    """Kaputte Kursreihe erkennen. Rückgabe: Liste der Befunde {"rule","detail"};
+    leere Liste = Reihe gilt als brauchbar.
+
+    Regeln (auf den gespeicherten Spaltenarrays, Kurse in Cent, v in Tausend):
+      flat    – über 20 % der Schlusskurse identisch: entweder entfallen mehr als
+                20 % aller Tage auf denselben Schlusskurs oder mehr als 20 % der
+                Tagespaare sind unverändert (eingefrorene Kursreihe)
+      zerovol – über 30 % der Tage ohne Volumen (nur Aktien, nicht ETFs/Indizes)
+      jump    – einzelner Tagessprung über 40 % ohne echten Vorgänger
+                (Lücke von mehr als 7 Tagen oder Vorgänger selbst eingefroren)
+    """
+    findings: list[dict] = []
+    if not hist or hist.get("n", 0) < 2:
+        return [{"rule": "empty", "detail": "zu wenige Kurse"}]
+    c = hist["c"]
+    v = hist["v"]
+    t = hist["t"]
+    n = hist["n"]
+    pairs = n - 1
+    same = sum(1 for i in range(1, n) if c[i] == c[i - 1])
+    flat_pairs = same / pairs if pairs else 0.0
+    counts: dict = {}
+    for x in c:
+        counts[x] = counts.get(x, 0) + 1
+    top_price, top_n = max(counts.items(), key=lambda kv: kv[1])
+    top_share = top_n / n
+    if max(flat_pairs, top_share) > HISTORY_FLAT_MAX:
+        findings.append({
+            "rule": "flat",
+            "detail": (f"{max(flat_pairs, top_share) * 100:.0f} % identische Schlusskurse "
+                       f"({top_n} von {n} Tagen bei {top_price / 100:.2f}, "
+                       f"{same} von {pairs} Tagen unverändert, {len(counts)} verschiedene Kurse)"),
+        })
+    if not is_fund_like(item, quote_type):
+        zero = sum(1 for x in v if x == 0)
+        if n and zero / n > HISTORY_ZEROVOL_MAX:
+            findings.append({
+                "rule": "zerovol",
+                "detail": f"{zero} von {n} Tagen ohne Volumen ({zero / n * 100:.0f} %)",
+            })
+    for i in range(1, n):
+        if c[i - 1] <= 0:
+            continue
+        move = c[i] / c[i - 1] - 1.0
+        if abs(move) <= HISTORY_JUMP_MAX:
+            continue
+        gap = t[i] if i < len(t) else 1
+        stale = i >= HISTORY_STALE_RUN and len(set(c[i - HISTORY_STALE_RUN:i])) == 1
+        if gap > HISTORY_JUMP_GAP_DAYS or stale:
+            why = (f"Lücke von {gap} Tagen" if gap > HISTORY_JUMP_GAP_DAYS
+                   else "Vorgänger selbst eingefroren")
+            findings.append({
+                "rule": "jump",
+                "detail": (f"Tagessprung {c[i - 1] / 100:.2f} -> {c[i] / 100:.2f} "
+                           f"({move * 100:+.0f} %) ohne echten Vorgänger ({why})"),
+            })
+            break
+    return findings
 
 
 def parse_summary(qs: dict):
@@ -661,15 +782,45 @@ def parse_summary(qs: dict):
     return out, {"price": price, "summaryDetail": sd}
 
 
-def build_symbol(item: dict, chart: dict | None, qs: dict | None, max_bars: int, now: int) -> dict:
+def build_symbol(item: dict, chart: dict | None, qs: dict | None, max_bars: int, now: int,
+                 alt_chart: dict | None = None, alt_symbol: str | None = None) -> dict:
+    """Datensatz je Symbol. Ist alt_chart gesetzt, kommen Kerzen, Kurs, Währung und
+    Börse aus der Ersatzreihe (historyFrom); Fundamentaldaten bleiben vom Original."""
     sym = item["symbol"]
+    replaced = alt_chart is not None
     hist, meta = (None, {})
-    if chart:
+    if alt_chart is not None:
+        hist, meta = parse_history(alt_chart, max_bars, price_dec=2)
+    elif chart:
         hist, meta = parse_history(chart, max_bars, price_dec=2)
     sum_fields, extra = parse_summary(qs)
     pmeta = extra.get("price") or {}
 
     out = {"symbol": sym, "name": item.get("name")}
+
+    if replaced:
+        prev_close = hist["c"][-2] / 100.0 if hist and hist["n"] >= 2 else None
+        out.update(clean({
+            "currency": meta.get("currency"),
+            "exchange": meta.get("fullExchangeName") or meta.get("exchangeName"),
+            "priceSource": PRICE_SOURCE_REPLACED.format(alt=alt_symbol, sym=sym),
+            "historyFrom": alt_symbol,
+            "price": num(meta.get("regularMarketPrice"), 2),
+            "prevClose": num(prev_close, 2),
+            "open": num(meta.get("regularMarketOpen"), 2),
+            "dayHigh": num(meta.get("regularMarketDayHigh"), 2),
+            "dayLow": num(meta.get("regularMarketDayLow"), 2),
+            "volume": num(meta.get("regularMarketVolume"), 0),
+            "marketTime": int(meta["regularMarketTime"]) if isinstance(meta.get("regularMarketTime"), (int, float)) else None,
+            "week52High": num(meta.get("fiftyTwoWeekHigh"), 2),
+            "week52Low": num(meta.get("fiftyTwoWeekLow"), 2),
+        }))
+        if not out.get("price") and hist:
+            out["price"] = round(hist["c"][-1] / 100.0, 2)
+        if hist:
+            out["history"] = hist
+        out.update(clean(sum_fields))
+        return out
 
     # --- Kurs / Börse / Währung
     stooq = bool(chart and chart.get("_stooq"))
@@ -714,8 +865,10 @@ def build(items, cache_dir: str, bars_full: int, bars_compact: int,
     counts = {"symbols": 0, "withHistory": 0, "withPrice": 0, "withFundamentals": 0,
               "withValuation": 0, "withDividend": 0, "withTarget": 0, "withRatings": 0,
               "withEstimates": 0, "withEarningsDate": 0, "withNews": 0, "withNewsHigh": 0,
-              "withErrors": 0}
+              "withHistoryReplaced": 0, "withHistoryDropped": 0, "withErrors": 0}
     missing = {"chart": [], "summary": []}
+    replaced_hist: dict = {}
+    dropped_hist: dict = {}
     for it in items:
         sym = it["yahooSymbol"]
         chart = cache_read(cache_dir, "chart", sym, None)
@@ -741,12 +894,54 @@ def build(items, cache_dir: str, bars_full: int, bars_compact: int,
             rec.setdefault("errors", {})["summary"] = "kein Fundamentalabruf (Yahoo)"
         for block, msg in ((fetch_errors or {}).get(sym) or {}).items():
             rec.setdefault("errors", {})[block] = msg
+        # --- Prüfung der Kursreihe: kaputte Reihe durch Ersatzlinie ersetzen oder Historie weglassen
+        qtype = summary_quote_type(qs)
+        findings = check_history_quality(rec.get("history"), it, qtype) if "history" in rec else []
+        if findings:
+            alt = it.get("historyFrom")
+            alt_ok = False
+            alt_note = ""
+            if alt:
+                alt_chart = cache_read(cache_dir, "chart", alt, None)
+                if alt_chart is None:
+                    alt_chart = cache_read(cache_dir, "chart_stooq", alt, None)
+                if alt_chart is None:
+                    alt_note = f"Ersatzreihe {alt} nicht abrufbar"
+                else:
+                    alt_hist, _ = parse_history(alt_chart, nbars, price_dec=2)
+                    alt_findings = (check_history_quality(alt_hist, it, qtype) if alt_hist
+                                    else [{"rule": "empty", "detail": "keine Kerzen"}])
+                    if alt_hist and not alt_findings:
+                        rec = build_symbol(it, chart, qs, nbars, now,
+                                           alt_chart=alt_chart, alt_symbol=alt)
+                        alt_ok = True
+                    else:
+                        alt_note = (f"Ersatzreihe {alt} ebenfalls unbrauchbar ("
+                                    + "; ".join(f["detail"] for f in alt_findings) + ")")
+            else:
+                alt_note = "keine Ersatzreihe hinterlegt (historyFrom fehlt)"
+            rules = [f["rule"] for f in findings]
+            detail = "; ".join(f["detail"] for f in findings)
+            if alt_ok:
+                rec["historyCheck"] = {"status": "replaced", "original": sym, "used": alt,
+                                       "rules": rules, "detail": detail}
+                replaced_hist[sym] = alt
+            else:
+                rec.pop("history", None)
+                rec.setdefault("errors", {})["history"] = (
+                    f"Kursreihe unbrauchbar ({detail}); {alt_note}; Historie weggelassen")
+                rec["historyCheck"] = {"status": "dropped", "rules": rules, "detail": detail}
+                dropped_hist[sym] = detail
         symbols[sym] = rec
         counts["symbols"] += 1
         if "history" in rec:
             counts["withHistory"] += 1
         else:
             missing["chart"].append(sym)
+        if rec.get("historyCheck", {}).get("status") == "replaced":
+            counts["withHistoryReplaced"] += 1
+        elif rec.get("historyCheck", {}).get("status") == "dropped":
+            counts["withHistoryDropped"] += 1
         if "price" in rec:
             counts["withPrice"] += 1
         if any(k in rec for k in ("marketCap", "trailingPE", "profitMargins", "totalRevenue")):
@@ -813,6 +1008,12 @@ def build(items, cache_dir: str, bars_full: int, bars_compact: int,
         },
         "history": {"barsFull": bars_full, "barsCompact": bars_compact, "fullRule": full_rule},
         "counts": counts,
+        "historyCheck": {
+            "thresholds": {"flatMax": HISTORY_FLAT_MAX, "zeroVolumeMax": HISTORY_ZEROVOL_MAX,
+                           "jumpMax": HISTORY_JUMP_MAX},
+            "replaced": replaced_hist,
+            "dropped": dropped_hist,
+        },
         "symbols": symbols,
     }
     return meta, missing
@@ -910,7 +1111,15 @@ def main() -> int:
         f"Fundamentals {c['withFundamentals']} · KGV {c['withValuation']} · Dividende {c['withDividend']} · "
         f"Kursziel {c['withTarget']} · Ratings {c['withRatings']} · Schätzungen {c['withEstimates']} · "
         f"Quartalstermin {c['withEarningsDate']} · News {c['withNews']} (Schwere hoch {c['withNewsHigh']}) · "
+        f"Historie ersetzt {c['withHistoryReplaced']} · Historie weggelassen {c['withHistoryDropped']} · "
         f"mit Fehlern {c['withErrors']}")
+    hc = meta.get("historyCheck") or {}
+    if hc.get("replaced"):
+        log("Kursreihe unbrauchbar, Ersatzreihe verwendet: "
+            + ", ".join(f"{k} -> {v}" for k, v in hc["replaced"].items()))
+    if hc.get("dropped"):
+        log("Kursreihe unbrauchbar, Historie weggelassen: "
+            + ", ".join(f"{k} ({v})" for k, v in hc["dropped"].items()))
     if missing["chart"]:
         log(f"OHNE Historie ({len(missing['chart'])}): {', '.join(missing['chart'][:40])}")
     if missing["summary"]:
@@ -918,6 +1127,8 @@ def main() -> int:
     with open(os.path.join(os.path.dirname(os.path.abspath(args.out)), "last_run.json"), "w", encoding="utf-8") as f:
         json.dump({"finishedAt": meta["generatedAt"], "sizeBytes": size, "counts": c,
                    "missingChart": missing["chart"], "missingSummary": missing["summary"],
+                   "historyReplaced": hc.get("replaced") or {},
+                   "historyDropped": hc.get("dropped") or {},
                    "fetch": {k: v for k, v in fetch_stats.items() if k != "errors"},
                    "news": {k: v for k, v in news_stats.items() if k != "errors"}},
                   f, ensure_ascii=False, indent=1)
