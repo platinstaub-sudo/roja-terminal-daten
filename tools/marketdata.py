@@ -328,6 +328,15 @@ def cache_read(cache_dir: str, kind: str, sym: str, max_age_h: float | None):
         return None
 
 
+def cache_stamp(cache_dir: str, kind: str, sym: str) -> str:
+    """Zeitstempel des Cache-Eintrags als ISO-UTC (für Fehlerhinweise)."""
+    try:
+        mt = os.path.getmtime(cache_path(cache_dir, kind, sym))
+        return dt.datetime.fromtimestamp(mt, dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
+    except OSError:
+        return "unbekannt"
+
+
 def cache_write(cache_dir: str, kind: str, sym: str, body) -> None:
     p = cache_path(cache_dir, kind, sym)
     os.makedirs(os.path.dirname(p), exist_ok=True)
@@ -369,7 +378,10 @@ def fetch_all(items, cache_dir: str, cache_hours: float, limit: int | None,
                     body = sbody
                 else:
                     stats["chart_fail"] += 1
-                    errors.setdefault(sym, {})["chart"] = err or serr or "kein Ergebnis"
+                    err_txt = err or serr or "kein Ergebnis"
+                    if cache_read(cache_dir, "chart", sym, None) is not None:
+                        err_txt += "; Daten aus Cache (Abruf " + cache_stamp(cache_dir, "chart", sym) + ")"
+                    errors.setdefault(sym, {})["chart"] = err_txt
                     body = None
         # --- quoteSummary
         if not skip_summary:
@@ -386,7 +398,10 @@ def fetch_all(items, cache_dir: str, cache_hours: float, limit: int | None,
                     stats["summary"] += 1
                 else:
                     stats["summary_fail"] += 1
-                    errors.setdefault(sym, {})["summary"] = serr or "kein Ergebnis"
+                    err_txt = serr or "kein Ergebnis"
+                    if cache_read(cache_dir, "qs", sym, None) is not None:
+                        err_txt += "; Daten aus Cache (Abruf " + cache_stamp(cache_dir, "qs", sym) + ")"
+                    errors.setdefault(sym, {})["summary"] = err_txt
         if i % 25 == 0 or i == len(todo):
             el = time.time() - t0
             log(f"  Abruf {i}/{len(todo)} · chart neu {stats['chart']} cache {stats['chart_cached']} "
@@ -690,7 +705,7 @@ def build_symbol(item: dict, chart: dict | None, qs: dict | None, max_bars: int,
 
 
 def build(items, cache_dir: str, bars_full: int, bars_compact: int,
-          full_rule: str, universe_meta: dict) -> tuple[dict, dict]:
+          full_rule: str, universe_meta: dict, fetch_errors: dict | None = None) -> tuple[dict, dict]:
     now = int(time.time())
     symbols = {}
     counts = {"symbols": 0, "withHistory": 0, "withPrice": 0, "withFundamentals": 0,
@@ -720,6 +735,8 @@ def build(items, cache_dir: str, bars_full: int, bars_compact: int,
             rec["errors"] = clean({"chart": "kein Kursabruf (Yahoo/Stooq)"})
         if qs is None:
             rec.setdefault("errors", {})["summary"] = "kein Fundamentalabruf (Yahoo)"
+        for block, msg in ((fetch_errors or {}).get(sym) or {}).items():
+            rec.setdefault("errors", {})[block] = msg
         symbols[sym] = rec
         counts["symbols"] += 1
         if "history" in rec:
@@ -797,8 +814,9 @@ def main() -> int:
     ap.add_argument("--universe", default=DEFAULT_UNIVERSE)
     ap.add_argument("--out", default=DEFAULT_OUT)
     ap.add_argument("--cache-dir", default=DEFAULT_CACHE)
-    ap.add_argument("--cache-hours", type=float, default=10.0,
-                    help="Rohdaten-Cache so viele Stunden wiederverwenden (Standard 10; 0 = immer neu)")
+    ap.add_argument("--cache-hours", type=float, default=0.0,
+                    help="Rohdaten-Cache so viele Stunden wiederverwenden (Standard 0 = immer frisch abrufen; "
+                         "z. B. 10 = Cache eines abgebrochenen Laufs als Reserve nutzen)")
     ap.add_argument("--no-fetch", action="store_true", help="nur aus Cache bauen, kein Netz")
     ap.add_argument("--no-summary", action="store_true", help="nur Kurse abrufen (Test)")
     ap.add_argument("--limit", type=int, default=None, help="nur die ersten N Symbole (Test)")
@@ -825,7 +843,8 @@ def main() -> int:
             f"Drosselereignisse {fetch_stats['throttle_events']}")
 
     meta, missing = build(items, args.cache_dir, args.bars_full, args.bars_compact,
-                          args.full_rule, uni if isinstance(uni, dict) else {})
+                          args.full_rule, uni if isinstance(uni, dict) else {},
+                          fetch_errors=fetch_stats.get("errors"))
     size = write_json(meta, args.out)
     c = meta["counts"]
     log(f"Geschrieben: {args.out} · {size/1024/1024:.2f} MB ({size} Bytes) · Stand {meta['generatedAt']}")
