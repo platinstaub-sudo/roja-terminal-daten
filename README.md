@@ -22,7 +22,7 @@ und ohne API-Key.
 | Block | Felder (Auszug) |
 |---|---|
 | Kurs / Handelsplatz | `currency`, `exchange`, `price`, `prevClose`, `open`, `dayHigh`, `dayLow`, `volume`, `marketTime`, `week52High`, `week52Low` |
-| Kurshistorie | `history`: `t`, `o`, `h`, `l`, `c`, `v` als Spaltenarrays (250 Tage für DAX + Titel in zwei Indizes, sonst 110 Tage) |
+| Kurshistorie | `history`: `t`, `o`, `h`, `l`, `c`, `v` als Spaltenarrays (250 Handelstage für alle Symbole) |
 | Fundamentaldaten | `marketCap`, `trailingPE`, `forwardPE`, `pegRatio`, `priceToBook`, `priceToSales`, `trailingEps`, `forwardEps`, `totalRevenue`, `ebitda`, `freeCashflow`, `revenueGrowth`, `earningsGrowth`, `profitMargins`, `operatingMargins`, `grossMargins`, `returnOnEquity`, `returnOnAssets`, `debtToEquity`, `beta`, `sharesOutstanding`, `floatShares`, `averageVolume` … |
 | Dividende | `dividendYieldPct` (Prozent), `dividendRate`, `payoutRatio`, `exDividendDate`, `dividendDate` |
 | Analysten | `targetPrice`, `targetMedian`, `targetHigh`, `targetLow`, `analystCount`, `recommendationKey`, `recommendationMean`, `strongBuy` … `strongSell` |
@@ -79,9 +79,8 @@ Dateigröße und Abdeckung; die vollständige Statistik landet in `last_run.json
   nur 1 von 40, weil Yahoo für `.DE`-Symbole meist keine Rating-Historie
   liefert. Kursziele, Konsens und EPS-Schätzungen liegen für die DAX-Werte
   vollständig vor.
-- Historie: 250 Handelstage für DAX-Werte und Titel in zwei Indizes (125),
-  110 Handelstage für die übrigen (433); für SMA 200 bei den übrigen Titeln
-  bleibt der normale Abruf der App nötig.
+- Historie: 250 Handelstage für alle 558 Symbole (seit 29.12.2026); damit
+  reicht die Datei auch für SMA 200.
 - Kurse sind **unbereinigt** (kein Split-/Dividenden-Adjustment) und wie bei
   Yahoo inoffiziell, also verzögert (meist 15–20 Minuten).
 - `dividendYieldPct: 0` heißt „zahlt keine Dividende“; ein fehlendes Feld
