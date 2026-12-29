@@ -33,10 +33,13 @@ import math
 import os
 import random
 import sys
+import threading
 import time
 import urllib.parse
 
 import requests
+
+import news as newsmod
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_UNIVERSE = os.path.join(ROOT, "universe.json")
@@ -710,7 +713,8 @@ def build(items, cache_dir: str, bars_full: int, bars_compact: int,
     symbols = {}
     counts = {"symbols": 0, "withHistory": 0, "withPrice": 0, "withFundamentals": 0,
               "withValuation": 0, "withDividend": 0, "withTarget": 0, "withRatings": 0,
-              "withEstimates": 0, "withEarningsDate": 0, "withErrors": 0}
+              "withEstimates": 0, "withEarningsDate": 0, "withNews": 0, "withNewsHigh": 0,
+              "withErrors": 0}
     missing = {"chart": [], "summary": []}
     for it in items:
         sym = it["yahooSymbol"]
@@ -737,6 +741,13 @@ def build(items, cache_dir: str, bars_full: int, bars_compact: int,
             rec.setdefault("errors", {})["summary"] = "kein Fundamentalabruf (Yahoo)"
         for block, msg in ((fetch_errors or {}).get(sym) or {}).items():
             rec.setdefault("errors", {})[block] = msg
+        # --- News-Block (nur Meldungen mit Treffer in der Filterliste; ehrlich leer bei Fehler)
+        raw_news = newsmod.news_cache_read(cache_dir, sym)
+        if raw_news is not None:
+            news_list, news_count = newsmod.build_news(raw_news, now)
+            rec["newsCount"] = news_count
+            if news_list:
+                rec["news"] = news_list
         symbols[sym] = rec
         counts["symbols"] += 1
         if "history" in rec:
@@ -759,6 +770,10 @@ def build(items, cache_dir: str, bars_full: int, bars_compact: int,
             counts["withEstimates"] += 1
         if "earningsDate" in rec:
             counts["withEarningsDate"] += 1
+        if rec.get("news"):
+            counts["withNews"] += 1
+            if any(n.get("schwere") == "hoch" for n in rec["news"]):
+                counts["withNewsHigh"] += 1
         if "errors" in rec:
             counts["withErrors"] += 1
         if qs is None:
@@ -818,6 +833,8 @@ def main() -> int:
                     help="Rohdaten-Cache so viele Stunden wiederverwenden (Standard 0 = immer frisch abrufen; "
                          "z. B. 10 = Cache eines abgebrochenen Laufs als Reserve nutzen)")
     ap.add_argument("--no-fetch", action="store_true", help="nur aus Cache bauen, kein Netz")
+    ap.add_argument("--no-news", action="store_true", help="News-Abruf überspringen (Test)")
+    ap.add_argument("--news-workers", type=int, default=2, help="parallele News-Abrufe (Standard 2)")
     ap.add_argument("--no-summary", action="store_true", help="nur Kurse abrufen (Test)")
     ap.add_argument("--limit", type=int, default=None, help="nur die ersten N Symbole (Test)")
     ap.add_argument("--bars-full", type=int, default=250)
@@ -834,10 +851,32 @@ def main() -> int:
     log(f"Universum: {len(items)} Symbole aus {os.path.basename(args.universe)}")
 
     fetch_stats = {}
+    news_stats = {}
     if not args.no_fetch:
         t0 = time.time()
+        news_res = {}
+        news_thread = None
+        if not args.no_news:
+            def _news_job():
+                try:
+                    news_res.update(newsmod.fetch_news_all(
+                        items, args.cache_dir, args.cache_hours, workers=args.news_workers,
+                        pause=0.6, log=lambda *a, **k: None))
+                except Exception as e:  # noqa: BLE001
+                    news_res["fatal"] = f"{e.__class__.__name__}: {e}"
+            news_thread = threading.Thread(target=_news_job, daemon=True)
+            news_thread.start()
+            log(f"News-Abruf gestartet (parallel, {args.news_workers} Threads, für {len(items)} Symbole)")
         fetch_stats = fetch_all(items, args.cache_dir, args.cache_hours, args.limit,
                                 skip_summary=args.no_summary)
+        if news_thread is not None:
+            news_thread.join()
+            news_stats = dict(news_res)
+            log(f"News-Abruf fertig: neu {news_stats.get('fetched', 0)} · Cache {news_stats.get('cached', 0)} · "
+                f"fehlgeschlagen {news_stats.get('failed', 0)} · Drosselereignisse {news_stats.get('throttle_events', 0)} · "
+                f"{news_stats.get('elapsed', 0)/60:.1f} min" + (f" · FEHLER {news_stats['fatal']}" if news_stats.get("fatal") else ""))
+            for nsym, nerr in (news_stats.get("errors") or {}).items():
+                fetch_stats.setdefault("errors", {}).setdefault(nsym, {})["news"] = nerr
         log(f"Abruf fertig in {(time.time()-t0)/60:.1f} min · neu: chart {fetch_stats['chart']}, "
             f"summary {fetch_stats['summary']} · Stooq-Fallback {fetch_stats['chart_stooq']} · "
             f"Drosselereignisse {fetch_stats['throttle_events']}")
@@ -851,7 +890,8 @@ def main() -> int:
     log(f"Abdeckung: {c['symbols']} Symbole · Historie {c['withHistory']} · Kurs {c['withPrice']} · "
         f"Fundamentals {c['withFundamentals']} · KGV {c['withValuation']} · Dividende {c['withDividend']} · "
         f"Kursziel {c['withTarget']} · Ratings {c['withRatings']} · Schätzungen {c['withEstimates']} · "
-        f"Quartalstermin {c['withEarningsDate']} · mit Fehlern {c['withErrors']}")
+        f"Quartalstermin {c['withEarningsDate']} · News {c['withNews']} (Schwere hoch {c['withNewsHigh']}) · "
+        f"mit Fehlern {c['withErrors']}")
     if missing["chart"]:
         log(f"OHNE Historie ({len(missing['chart'])}): {', '.join(missing['chart'][:40])}")
     if missing["summary"]:
@@ -859,7 +899,8 @@ def main() -> int:
     with open(os.path.join(os.path.dirname(os.path.abspath(args.out)), "last_run.json"), "w", encoding="utf-8") as f:
         json.dump({"finishedAt": meta["generatedAt"], "sizeBytes": size, "counts": c,
                    "missingChart": missing["chart"], "missingSummary": missing["summary"],
-                   "fetch": {k: v for k, v in fetch_stats.items() if k != "errors"}},
+                   "fetch": {k: v for k, v in fetch_stats.items() if k != "errors"},
+                   "news": {k: v for k, v in news_stats.items() if k != "errors"}},
                   f, ensure_ascii=False, indent=1)
     return 0
 
