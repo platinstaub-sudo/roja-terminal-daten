@@ -9,9 +9,9 @@ Live-Verbindung.
 
 - URL: `https://raw.githubusercontent.com/platinstaub-sudo/roja-terminal-daten/daten/marketdata.json`
   (Branch `daten`, öffentlich, ohne Anmeldung; Doku und Skripte liegen auf `main`).
-- Neu erzeugt **viermal täglich**, Läufe 07:15, 08:15, 15:35 und 23:00
+- Neu erzeugt **fünfmal täglich**, Läufe 07:15, 08:15, 13:00, 15:35 und 23:00
   Berliner Zeit; die App aktualisiert jeweils 15 Minuten später (07:30, 08:30,
-  15:50, 23:15). Den Stand nennt `generatedAt`.
+  13:15, 15:50, 23:15). Den Stand nennt `generatedAt`.
 - Quelle: Yahoo Finance (v8 `chart`, v10 `quoteSummary`, inoffiziell und
   verzögert); Stooq nur als Chart-Fallback, wenn Yahoo keine Tageskerzen liefert.
 - Einheiten: Beträge in der jeweiligen Währung, Anteile als Dezimalbruch
@@ -246,8 +246,8 @@ mit `errors` ist also nicht in jedem Fall leer – es kann ein gekennzeichneter
   0 Symbole mit Fehlereintrag.
 - Historie: 250 Handelstage für alle 558 Symbole (seit 29.12.2026, `fullRule: all`);
   damit reicht die Datei auch für SMA 200. Dateigröße dadurch 5,58 MB.
-- Rhythmus: vier Läufe täglich (07:15, 08:15, 15:35, 23:00 Berliner Zeit), je
-  Lauf ein neuer Stand; auf Branch `daten` liegt immer nur der letzte.
+- Rhythmus: fünf Läufe täglich (07:15, 08:15, 13:00, 15:35, 23:00 Berliner Zeit),
+  je Lauf ein neuer Stand; auf Branch `daten` liegt immer nur der letzte.
 - Kursziel: 554 von 558 (ohne: ERIE, FOX, L, NWS).
 - EPS-Schätzungen/Revisionen: 556; Quartalstermin: 557 (ohne ANT).
 - Rating-Änderungen: 514 von 558 – bei US-Werten 503 von 518, bei DAX-Werten
