@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+Roja-Terminal – Prüfung der Marktdaten-Datei
+(c) by Roja 2026
+
+Prüft marketdata.json auf Struktur und Plausibilität (ohne Netz):
+  * gültiges JSON, Schema-Kopf, Anzahl Symbole == universe.json
+  * history: Arrays gleich lang, t-Abstände > 0, fromDay/toDay stimmen
+  * letzter Schlusskurs nahe am Kursfeld
+  * keine null-Werte, keine NaN/Infinity
+  * Abdeckungsstatistik nach Markt (DAX/US) und Datenblock
+
+Aufruf: python3 validate.py [datei]
+"""
+from __future__ import annotations
+
+import json
+import os
+import statistics
+import sys
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+
+
+def main() -> int:
+    path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "marketdata.json")
+    with open(path, "r", encoding="utf-8") as f:
+        text = f.read()
+    data = json.loads(text)
+    uni = json.load(open(os.path.join(ROOT, "universe.json"), encoding="utf-8"))["items"]
+    problems = []
+
+    assert data["schema"].startswith("roja-terminal-marktdaten/")
+    syms = data["symbols"]
+    if len(syms) != len(uni):
+        problems.append(f"Anzahl Symbole {len(syms)} != Universum {len(uni)}")
+    for it in uni:
+        if it["yahooSymbol"] not in syms:
+            problems.append(f"fehlt: {it['yahooSymbol']}")
+
+    if "null" in text or "NaN" in text or "Infinity" in text:
+        problems.append("Text enthält null/NaN/Infinity")
+
+    n_full = n_compact = 0
+    bar_dev = []
+    for key, r in syms.items():
+        h = r.get("history")
+        if not h:
+            continue
+        n = h["n"]
+        if n >= 250:
+            n_full += 1
+        else:
+            n_compact += 1
+        lens = {k: len(h[k]) for k in ("t", "o", "h", "l", "c", "v")}
+        if len(set(lens.values())) != 1 or list(lens.values())[0] != n:
+            problems.append(f"{key}: history-Arrays ungleich lang {lens} n={n}")
+            continue
+        day = h["fromDay"]
+        for i in range(n):
+            if i > 0:
+                if h["t"][i] <= 0 or h["t"][i] > 10:
+                    problems.append(f"{key}: unplausibler Tagesabstand {h['t'][i]} an {i}")
+                    break
+                day += h["t"][i]
+            if not (h["l"][i] <= h["o"][i] <= h["h"][i] and h["l"][i] <= h["c"][i] <= h["h"][i]):
+                problems.append(f"{key}: OHLC inkonsistent an {i}")
+                break
+        if day != h["toDay"]:
+            problems.append(f"{key}: toDay {h['toDay']} != Summe t {day}")
+        price = r.get("price")
+        if price:
+            bar_dev.append(abs(h["c"][-1] / 100.0 - price) / price)
+
+    # Abdeckung nach Markt
+    by_market = {}
+    for it in uni:
+        r = syms[it["yahooSymbol"]]
+        m = it["market"]
+        d = by_market.setdefault(m, {"n": 0, "hist": 0, "target": 0, "ratings": 0,
+                                     "estimates": 0, "earningsDate": 0, "divYield": 0})
+        d["n"] += 1
+        d["hist"] += 1 if "history" in r else 0
+        d["target"] += 1 if "targetPrice" in r else 0
+        d["ratings"] += 1 if "ratings" in r else 0
+        d["estimates"] += 1 if "estimates" in r else 0
+        d["earningsDate"] += 1 if "earningsDate" in r else 0
+        d["divYield"] += 1 if "dividendYieldPct" in r else 0
+
+    print(f"Datei: {path}")
+    print(f"Größe: {os.path.getsize(path)/1024/1024:.2f} MB · Stand: {data['generatedAt']} · "
+          f"Symbole: {len(syms)} · Historie voll {n_full} / kompakt {n_compact}")
+    print("Abdeckung je Markt:")
+    for m, d in sorted(by_market.items()):
+        print(f"  {m}: {d}")
+    if bar_dev:
+        print(f"Abweichung letzter Schlusskurs vs. price: Median {statistics.median(bar_dev)*100:.2f} %, "
+              f"max {max(bar_dev)*100:.2f} %")
+    print(f"Probleme: {len(problems)}")
+    for p in problems[:30]:
+        print("  -", p)
+    return 0 if not problems else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
