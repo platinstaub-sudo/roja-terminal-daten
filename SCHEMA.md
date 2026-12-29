@@ -301,6 +301,15 @@ deutsche und englische Schlagzeilen):
 | `fuehrungswechsel` | niedrig | neutral | neuer CEO/CFO/Finanzchef, ernennt, appoints new CEO |
 | `kursziel-gesenkt` | niedrig | negativ | Kursziel gesenkt, senkt Kursziel, cuts price target, Ziel runter |
 
+Dateigröße: Die Datei darf durch den News-Block um höchstens etwa 400 KB
+wachsen. Dafür gibt es eine Obergrenze von **1.000 Meldungen insgesamt**
+(`MAX_TOTAL_ITEMS` in `tools/news.py`); wird sie an einem sehr nachrichtenreichen
+Tag überschritten, fallen zuerst die niedrigsten Schweregrade und dann die
+ältesten Meldungen weg (`newsCount` bleibt unverändert).
+
+`counts` enthält dazu `withNews` (Symbole mit mindestens einer Meldung) und
+`withNewsHigh` (Symbole mit mindestens einer Meldung der Schwere `hoch`).
+
 Grenzen: Der Filter arbeitet nur auf **Schlagzeilen** (kein Artikeltext).
 Eine ernste Nachricht, die nur im Text steht oder ungewöhnlich formuliert ist,
 kann fehlen; ein Treffer kann im Einzelfall übertrieben sein (z. B. nennt eine
@@ -342,7 +351,17 @@ mit `errors` ist also nicht in jedem Fall leer – es kann ein gekennzeichneter
   0 Symbole mit Fehlereintrag.
 - Historie: 250 Handelstage für alle 558 Symbole (seit 29.12.2026, `fullRule: all`);
   damit reicht die Datei auch für SMA 200. Dateigröße dadurch 5,58 MB im
-  Klartext (5.582.405 Bytes); verschlüsselt auf Branch `daten` 5.582.438 Bytes.
+  Klartext; mit News-Block 5.597.948 Bytes (Stand 29.12.2026, 19:15 UTC),
+  verschlüsselt auf Branch `daten` 5.597.981 Bytes. Der News-Block macht davon
+  rund 15,5 KB aus (Zuwachs 0,3 %).
+- News-Block (Lauf 29.12.2026, 19:15 UTC – ruhiger Sonntagabend):
+  558 von 558 Symbolen abgefragt, 0 Fehler; 1.956 Schlagzeilen der letzten 48 h
+  gefunden (US 1.942, `.DE` 14), davon 22 als ernst eingestuft
+  (`schwere` mittel 21, niedrig 1, hoch 0) bei 19 Symbolen. Die meisten
+  Schlagzeilen an einem Sonntag sind Kurskommentare und Analysten-Bestätigungen,
+  die der Filter bewusst weglässt; an Handelstagen mit Quartalszahlen ist mit
+  deutlich mehr Treffern zu rechnen. `.DE`-Werte: 0 Treffer, 30 von 39 ohne
+  Schlagzeile in 48 h (deutscher RSS-Feed ist am Wochenende dünn).
 - Rhythmus: fünf Läufe täglich (07:15, 08:15, 13:00, 15:35, 23:00 Berliner Zeit),
   je Lauf ein neuer Stand; auf Branch `daten` liegt immer nur der letzte.
 - Kursziel: 554 von 558 (ohne: ERIE, FOX, L, NWS).
@@ -355,4 +374,9 @@ mit `errors` ist also nicht in jedem Fall leer – es kann ein gekennzeichneter
 - Kurse **unbereinigt** und **inoffiziell/verzögert** (Yahoo, meist 15–20 min).
 - Der Stooq-Fallback ist eingebaut, aber derzeit nicht nutzbar (Stooq liefert
   eine JavaScript-Prüfseite statt CSV); im Lauf 12/2026 kam er 0-mal zum Einsatz.
+- Der News-Filter ist schlagzeilenbasiert und bewusst streng: Er findet die
+  klaren Fälle (Gewinnwarnung, Herabstufung, Klage, Rückruf, Übernahme …),
+  keine Ereignisse, die nur im Artikeltext stehen. Gegenprobe im Lauf 12/2026:
+  „Fraud-Fighting“-Ratgeber und „FCC bid“ wurden nachgeschärft und zählen nicht
+  mehr als Bilanzskandal bzw. Übernahme.
 - Reine Datenbereitstellung, keine Anlageempfehlung.
