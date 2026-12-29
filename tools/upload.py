@@ -56,6 +56,7 @@ MAIN_FILES = [
     ("validate.py", "tools/validate.py"),
     ("encrypt.py", "tools/encrypt.py"),
     ("run_daily.sh", "tools/run_daily.sh"),
+    ("regel_lauf.sh", "tools/regel_lauf.sh"),
 ]
 # Datendatei auf dem Branch `daten`: verschlüsselt, Quelle ist das lokale JSON
 DATA_FILE = ("marketdata.bin", "marketdata.bin")
