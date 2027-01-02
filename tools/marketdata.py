@@ -459,7 +459,8 @@ def fetch_all(items, cache_dir: str, cache_hours: float, limit: int | None,
 # Bauphase
 # --------------------------------------------------------------------------
 
-def is_partial_last_bar(meta: dict, last_day: int, stooq: bool = False) -> bool:
+def is_partial_last_bar(meta: dict, last_day: int, stooq: bool = False,
+                        now: int | None = None) -> bool:
     """True, wenn der letzte Balken ein angefangener Handelstag ist (SF-005).
 
     Börsenneutral: regularMarketTime liegt im laufenden Handelsfenster
@@ -467,6 +468,13 @@ def is_partial_last_bar(meta: dict, last_day: int, stooq: bool = False) -> bool:
     letzte Balken gehoert zu diesem Handelstag. Ohne Handelsfenster konservativ:
     Balkentag (Börsenzeit, gmtoffset) == Tag von regularMarketTime und
     regularMarketTime nicht auf 00:00 UTC. Stooq-Ersatzreihen nie.
+
+    Datenkorrektur (Ledger 57, SF-005): Ein angefangener Handelstag liegt nur
+    vor, wenn auch der Abrufzeitpunkt now im Handelsfenster liegt und der
+    letzte Balken der heutige Tag in der Börsenzeitzone ist. Sonst haelt ein
+    Abruf am Wochenende oder nach Boersenschluss einen alten vollen Schlusstag
+    faelschlich fuer einen Teilbalken. Ohne Handelsfenster konservativ:
+    last_day == heute (Börsenzeit). now None = aktuelle Zeit.
     """
     if stooq:
         return False
@@ -474,20 +482,26 @@ def is_partial_last_bar(meta: dict, last_day: int, stooq: bool = False) -> bool:
     if not isinstance(rmt, (int, float)) or isinstance(rmt, bool) or rmt <= 0:
         return False
     rmt = int(rmt)
+    now = int(time.time()) if now is None else int(now)
     off = int(meta.get("gmtoffset") or 0)
+    heute = epoch_day(now, off)
     reg = (meta.get("currentTradingPeriod") or {}).get("regular") or {}
     start, end = reg.get("start"), reg.get("end")
     if isinstance(start, (int, float)) and isinstance(end, (int, float)):
-        return start <= rmt < end and last_day == epoch_day(rmt, off)
-    return last_day == epoch_day(rmt, off) and rmt % 86400 != 0
+        return (start <= rmt < end and last_day == epoch_day(rmt, off)
+                and start <= now < end and last_day == heute)
+    return last_day == epoch_day(rmt, off) and rmt % 86400 != 0 and last_day == heute
 
 
-def parse_history(chart: dict, max_bars: int, price_dec: int = 2):
+def parse_history(chart: dict, max_bars: int, price_dec: int = 2,
+                  now: int | None = None):
     """Tageskerzen aus v8-chart (oder Stooq-Wrapper) -> kompakte Spaltenarrays.
 
     Rückgabe (hist, meta, partial_last): Ein angefangener Handelstag
     (partial_last True) wird NICHT in hist übernommen; hist endet mit dem
-    letzten vollständigen Schluss (SF-005)."""
+    letzten vollständigen Schluss (SF-005). now = Abrufzeitpunkt (Unix-Sekunden),
+    None = aktuelle Zeit; nur wenn now im Handelsfenster liegt und der letzte
+    Balken von heute ist, gilt er als Teilbalken (Ledger 57)."""
     if not isinstance(chart, dict):
         return None, {}, False
     res_list = (chart.get("chart") or {}).get("result") or []
@@ -521,7 +535,7 @@ def parse_history(chart: dict, max_bars: int, price_dec: int = 2):
     if not by_day:
         return None, meta, False
     all_days = sorted(by_day)
-    partial_last = is_partial_last_bar(meta, all_days[-1], bool(chart.get("_stooq")))
+    partial_last = is_partial_last_bar(meta, all_days[-1], bool(chart.get("_stooq")), now=now)
     if partial_last:
         all_days = all_days[:-1]
     days = all_days[-max_bars:]
@@ -836,9 +850,9 @@ def build_symbol(item: dict, chart: dict | None, qs: dict | None, max_bars: int,
     replaced = alt_chart is not None
     hist, meta, partial_last = (None, {}, False)
     if alt_chart is not None:
-        hist, meta, partial_last = parse_history(alt_chart, max_bars, price_dec=2)
+        hist, meta, partial_last = parse_history(alt_chart, max_bars, price_dec=2, now=now)
     elif chart:
-        hist, meta, partial_last = parse_history(chart, max_bars, price_dec=2)
+        hist, meta, partial_last = parse_history(chart, max_bars, price_dec=2, now=now)
     sum_fields, extra = parse_summary(qs)
     pmeta = extra.get("price") or {}
 
@@ -960,7 +974,7 @@ def build(items, cache_dir: str, bars_full: int, bars_compact: int,
                 if alt_chart is None:
                     alt_note = f"Ersatzreihe {alt} nicht abrufbar"
                 else:
-                    alt_hist, _, _ = parse_history(alt_chart, nbars, price_dec=2)
+                    alt_hist, _, _ = parse_history(alt_chart, nbars, price_dec=2, now=now)
                     alt_findings = (check_history_quality(alt_hist, it, qtype) if alt_hist
                                     else [{"rule": "empty", "detail": "keine Kerzen"}])
                     if alt_hist and not alt_findings:
