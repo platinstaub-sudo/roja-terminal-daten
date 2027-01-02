@@ -72,7 +72,7 @@ val json = String(cipher.doFinal(ct), Charsets.UTF_8)   // wirft bei falschem Sc
   "universe": { "count": 678, "retrieved": "2026-12-29" },
   "format": { ... },                         // Kurzbeschreibung der Kodierung
   "history": { "barsFull": 250, "barsCompact": 110, "fullRule": "all" },
-  "counts": { "symbols": 678, "withHistory": 677, ..., "withHistoryReplaced": 1, "withHistoryDropped": 1, ... },
+  "counts": { "symbols": 678, "withHistory": 677, ..., "withHistoryReplaced": 1, "withHistoryDropped": 1, "withIntraday": 0, ... },
   "historyCheck": { "thresholds": { ... }, "replaced": { "BBZA.DE": "BION.SW" }, "dropped": { "ADV.DE": "51 % identische Schlusskurse (…)" } },
   "symbols": {
     "ADS.DE": { ... },                       // Schlüssel = yahooSymbol
@@ -124,10 +124,12 @@ Neue Universumsfelder:
 | Feld | Typ | Einheit | Bedeutung |
 |---|---|---|---|
 | `price` | number | Währung | letzter Kurs (`regularMarketPrice`) |
-| `prevClose` | number | Währung | Vortagesschluss |
+| `prevClose` | number | Währung | letzter vollständiger Schluss aus `history` (bei `intraday: true` der Schluss des letzten Balkens, sonst der Schluss des vorherigen Handelstags); ohne `history` Rückfall auf quoteSummary |
 | `open`, `dayHigh`, `dayLow` | number | Währung | Tagesspanne des letzten Handelstags |
 | `volume` | int | Stück | Volumen des letzten Handelstags |
-| `marketTime` | int | Unix-Sekunden | Zeitstempel des Kurses |
+| `marketTime` | int | Unix-Sekunden | Zeitstempel des Kurses (Live-Stand) |
+| `intraday` | boolean (optional) | – | `true`, wenn `price` ein Live-Kurs aus einem angefangenen Handelstag ist (letzter Chart-Balken war ein Teilbalken und wurde nicht in `history` übernommen); fehlt = `false` |
+| `intradayTime` | int (optional) | Unix-Sekunden | nur bei `intraday: true`: Zeitstempel des Live-Kurses (= `marketTime`) |
 | `week52High`, `week52Low` | number | Währung | 52-Wochen-Spanne |
 
 ### Kurshistorie `history` (Tageskerzen, kompakt)
@@ -161,11 +163,17 @@ val bars = (0 until h.getInt("n")).map { i ->
 }
 ```
 
-Hinweise: Der letzte Balken kann der **laufende Handelstag** sein (Teilkerze,
-Volumen unvollständig). Liefert Yahoo für diesen Balken ein High unter dem
-Open oder ein Low über dem Close (kommt vor), wird nur dort
-`high = max(o,h,l,c)` bzw. `low = min(o,h,l,c)` gesetzt; abgeschlossene Tage
-bleiben unverändert. `t` ist das Kalenderdatum der Börsensitzung.
+Hinweise: Ein **angefangener Handelstag** (Teilkerze) wird seit SF-005 nicht
+mehr in `history` übernommen: Liegt `regularMarketTime` im laufenden
+Handelsfenster (`currentTradingPeriod.regular.start` ≤ `regularMarketTime` <
+`end`) und gehört der letzte Balken zu diesem Tag, endet `history` mit dem
+letzten vollständigen Schluss; der Live-Kurs steht dann nur in `price`
+(`intraday: true`, `intradayTime`). Ohne `currentTradingPeriod` gilt
+konservativ: letzter Balken am Tag von `regularMarketTime` (Börsenzeit,
+`gmtoffset`) und `regularMarketTime` nicht 00:00 UTC. Stooq-Ersatzreihen sind
+ausgenommen. Bei einem vollständigen letzten Tag heilt die High/Low-Korrektur
+weiter wie bisher (`high = max(o,h,l,c)`, `low = min(o,h,l,c)`), nie bei einem
+angefangenen. `t` ist das Kalenderdatum der Börsensitzung.
 
 ### Kursreihen-Prüfung und Ersatzlinien (`historyCheck`, `historyFrom`)
 
