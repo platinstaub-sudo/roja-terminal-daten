@@ -459,20 +459,47 @@ def fetch_all(items, cache_dir: str, cache_hours: float, limit: int | None,
 # Bauphase
 # --------------------------------------------------------------------------
 
+def is_partial_last_bar(meta: dict, last_day: int, stooq: bool = False) -> bool:
+    """True, wenn der letzte Balken ein angefangener Handelstag ist (SF-005).
+
+    Börsenneutral: regularMarketTime liegt im laufenden Handelsfenster
+    (currentTradingPeriod.regular.start <= regularMarketTime < end) und der
+    letzte Balken gehoert zu diesem Handelstag. Ohne Handelsfenster konservativ:
+    Balkentag (Börsenzeit, gmtoffset) == Tag von regularMarketTime und
+    regularMarketTime nicht auf 00:00 UTC. Stooq-Ersatzreihen nie.
+    """
+    if stooq:
+        return False
+    rmt = meta.get("regularMarketTime")
+    if not isinstance(rmt, (int, float)) or isinstance(rmt, bool) or rmt <= 0:
+        return False
+    rmt = int(rmt)
+    off = int(meta.get("gmtoffset") or 0)
+    reg = (meta.get("currentTradingPeriod") or {}).get("regular") or {}
+    start, end = reg.get("start"), reg.get("end")
+    if isinstance(start, (int, float)) and isinstance(end, (int, float)):
+        return start <= rmt < end and last_day == epoch_day(rmt, off)
+    return last_day == epoch_day(rmt, off) and rmt % 86400 != 0
+
+
 def parse_history(chart: dict, max_bars: int, price_dec: int = 2):
-    """Tageskerzen aus v8-chart (oder Stooq-Wrapper) -> kompakte Spaltenarrays."""
+    """Tageskerzen aus v8-chart (oder Stooq-Wrapper) -> kompakte Spaltenarrays.
+
+    Rückgabe (hist, meta, partial_last): Ein angefangener Handelstag
+    (partial_last True) wird NICHT in hist übernommen; hist endet mit dem
+    letzten vollständigen Schluss (SF-005)."""
     if not isinstance(chart, dict):
-        return None, {}
+        return None, {}, False
     res_list = (chart.get("chart") or {}).get("result") or []
     if not res_list:
-        return None, {}
+        return None, {}, False
     res = res_list[0]
     meta = res.get("meta") or {}
     ts = res.get("timestamp") or []
     ind = res.get("indicators") or {}
     q_list = ind.get("quote") or []
     if not ts or not q_list:
-        return None, meta
+        return None, meta, False
     q = q_list[0]
     o_s, h_s, l_s, c_s, v_s = (q.get(k) or [] for k in ("open", "high", "low", "close", "volume"))
     off = int(meta.get("gmtoffset") or 0)
@@ -492,14 +519,21 @@ def parse_history(chart: dict, max_bars: int, price_dec: int = 2):
         day = epoch_day(t, off)
         by_day[day] = (o, h, l, c, v if isinstance(v, (int, float)) and v >= 0 else None)
     if not by_day:
-        return None, meta
-    days = sorted(by_day)[-max_bars:]
-    # Yahoo liefert beim laufenden (letzten) Balken gelegentlich High < Open
-    # oder Low > Close. Nur dort High/Low auf Open/Close erweitern – fertige
-    # Handelstage bleiben unangetastet.
-    last = days[-1]
-    o, h, l, c, v = by_day[last]
-    by_day[last] = (o, max(h, o, c), min(l, o, c), c, v)
+        return None, meta, False
+    all_days = sorted(by_day)
+    partial_last = is_partial_last_bar(meta, all_days[-1], bool(chart.get("_stooq")))
+    if partial_last:
+        all_days = all_days[:-1]
+    days = all_days[-max_bars:]
+    if not days:
+        return None, meta, partial_last
+    if not partial_last:
+        # Yahoo liefert beim laufenden (letzten) Balken gelegentlich High < Open
+        # oder Low > Close. Nur dort High/Low auf Open/Close erweitern – fertige
+        # Handelstage bleiben unangetastet; ein angefangener Tag wird nie geheilt.
+        last = days[-1]
+        o, h, l, c, v = by_day[last]
+        by_day[last] = (o, max(h, o, c), min(l, o, c), c, v)
     scale = 10 ** price_dec
     t_arr, o_arr, h_arr, l_arr, c_arr, v_arr = [], [], [], [], [], []
     prev_day = days[0]
@@ -520,7 +554,19 @@ def parse_history(chart: dict, max_bars: int, price_dec: int = 2):
         "toDay": days[-1],
         "t": t_arr, "o": o_arr, "h": h_arr, "l": l_arr, "c": c_arr, "v": v_arr,
     }
-    return hist, meta
+    return hist, meta, partial_last
+
+
+def prev_close_from_history(hist: dict | None, partial_last: bool):
+    """Letzter vollständiger Schluss aus der Historie (SF-005): bei angefangenem
+    Handelstag der letzte Balken (hist endet dort), sonst der Schluss des
+    vorherigen Handelstags (vorletzter Balken)."""
+    if not hist:
+        return None
+    c = hist.get("c") or []
+    if partial_last:
+        return c[-1] / 100.0 if c else None
+    return c[-2] / 100.0 if len(c) >= 2 else None
 
 
 def summary_quote_type(qs: dict | None) -> str | None:
@@ -788,18 +834,19 @@ def build_symbol(item: dict, chart: dict | None, qs: dict | None, max_bars: int,
     Börse aus der Ersatzreihe (historyFrom); Fundamentaldaten bleiben vom Original."""
     sym = item["symbol"]
     replaced = alt_chart is not None
-    hist, meta = (None, {})
+    hist, meta, partial_last = (None, {}, False)
     if alt_chart is not None:
-        hist, meta = parse_history(alt_chart, max_bars, price_dec=2)
+        hist, meta, partial_last = parse_history(alt_chart, max_bars, price_dec=2)
     elif chart:
-        hist, meta = parse_history(chart, max_bars, price_dec=2)
+        hist, meta, partial_last = parse_history(chart, max_bars, price_dec=2)
     sum_fields, extra = parse_summary(qs)
     pmeta = extra.get("price") or {}
 
     out = {"symbol": sym, "name": item.get("name")}
 
+    market_time = int(meta["regularMarketTime"]) if isinstance(meta.get("regularMarketTime"), (int, float)) else None
     if replaced:
-        prev_close = hist["c"][-2] / 100.0 if hist and hist["n"] >= 2 else None
+        prev_close = prev_close_from_history(hist, partial_last)
         out.update(clean({
             "currency": meta.get("currency"),
             "exchange": meta.get("fullExchangeName") or meta.get("exchangeName"),
@@ -811,7 +858,9 @@ def build_symbol(item: dict, chart: dict | None, qs: dict | None, max_bars: int,
             "dayHigh": num(meta.get("regularMarketDayHigh"), 2),
             "dayLow": num(meta.get("regularMarketDayLow"), 2),
             "volume": num(meta.get("regularMarketVolume"), 0),
-            "marketTime": int(meta["regularMarketTime"]) if isinstance(meta.get("regularMarketTime"), (int, float)) else None,
+            "marketTime": market_time,
+            "intraday": bool(partial_last),
+            "intradayTime": market_time if partial_last else None,
             "week52High": num(meta.get("fiftyTwoWeekHigh"), 2),
             "week52Low": num(meta.get("fiftyTwoWeekLow"), 2),
         }))
@@ -827,13 +876,14 @@ def build_symbol(item: dict, chart: dict | None, qs: dict | None, max_bars: int,
     sd = extra.get("summaryDetail") or {}
     currency = meta.get("currency") or pmeta.get("currency")
     exchange = meta.get("fullExchangeName") or meta.get("exchangeName") or pmeta.get("exchangeName")
-    # Vortagesschluss: chartPreviousClose im v8-chart ist der Schluss VOR dem
-    # Abfragezeitraum (nicht der Vortag!) – deshalb zuerst quoteSummary, dann
-    # der vorletzte Balken der Historie.
-    prev_close = first_num(raw(pmeta, "regularMarketPreviousClose"), raw(pmeta, "previousClose"),
-                           raw(sd, "previousClose"), raw(sd, "regularMarketPreviousClose"))
-    if prev_close is None and hist and hist["n"] >= 2:
-        prev_close = hist["c"][-2] / 100.0
+    # Vortagesschluss (SF-005): immer der letzte vollständige Schluss aus der
+    # Historie (bei angefangenem Handelstag der letzte Balken, sonst der
+    # vorletzte). Nur ohne Historie gilt der Rückfall auf quoteSummary;
+    # chartPreviousClose im v8-chart ist der Schluss VOR dem Abfragezeitraum.
+    prev_close = prev_close_from_history(hist, partial_last)
+    if prev_close is None and not hist:
+        prev_close = first_num(raw(pmeta, "regularMarketPreviousClose"), raw(pmeta, "previousClose"),
+                               raw(sd, "previousClose"), raw(sd, "regularMarketPreviousClose"))
     out.update(clean({
         "currency": currency,
         "exchange": exchange,
@@ -844,7 +894,9 @@ def build_symbol(item: dict, chart: dict | None, qs: dict | None, max_bars: int,
         "dayHigh": num(first_num(meta.get("regularMarketDayHigh"), raw(pmeta, "regularMarketDayHigh")), 2),
         "dayLow": num(first_num(meta.get("regularMarketDayLow"), raw(pmeta, "regularMarketDayLow")), 2),
         "volume": num(first_num(meta.get("regularMarketVolume"), raw(pmeta, "regularMarketVolume")), 0),
-        "marketTime": int(meta["regularMarketTime"]) if isinstance(meta.get("regularMarketTime"), (int, float)) else None,
+        "marketTime": market_time,
+        "intraday": bool(partial_last),
+        "intradayTime": market_time if partial_last else None,
         "week52High": num(first_num(meta.get("fiftyTwoWeekHigh"), raw(pmeta, "fiftyTwoWeekHigh")), 2),
         "week52Low": num(first_num(meta.get("fiftyTwoWeekLow"), raw(pmeta, "fiftyTwoWeekLow")), 2),
     }))
@@ -865,7 +917,7 @@ def build(items, cache_dir: str, bars_full: int, bars_compact: int,
     counts = {"symbols": 0, "withHistory": 0, "withPrice": 0, "withFundamentals": 0,
               "withValuation": 0, "withDividend": 0, "withTarget": 0, "withRatings": 0,
               "withEstimates": 0, "withEarningsDate": 0, "withNews": 0, "withNewsHigh": 0,
-              "withHistoryReplaced": 0, "withHistoryDropped": 0, "withErrors": 0}
+              "withHistoryReplaced": 0, "withHistoryDropped": 0, "withIntraday": 0, "withErrors": 0}
     missing = {"chart": [], "summary": []}
     replaced_hist: dict = {}
     dropped_hist: dict = {}
@@ -908,7 +960,7 @@ def build(items, cache_dir: str, bars_full: int, bars_compact: int,
                 if alt_chart is None:
                     alt_note = f"Ersatzreihe {alt} nicht abrufbar"
                 else:
-                    alt_hist, _ = parse_history(alt_chart, nbars, price_dec=2)
+                    alt_hist, _, _ = parse_history(alt_chart, nbars, price_dec=2)
                     alt_findings = (check_history_quality(alt_hist, it, qtype) if alt_hist
                                     else [{"rule": "empty", "detail": "keine Kerzen"}])
                     if alt_hist and not alt_findings:
@@ -944,6 +996,8 @@ def build(items, cache_dir: str, bars_full: int, bars_compact: int,
             counts["withHistoryDropped"] += 1
         if "price" in rec:
             counts["withPrice"] += 1
+        if rec.get("intraday"):
+            counts["withIntraday"] += 1
         if any(k in rec for k in ("marketCap", "trailingPE", "profitMargins", "totalRevenue")):
             counts["withFundamentals"] += 1
         if "trailingPE" in rec or "forwardPE" in rec:
@@ -1112,7 +1166,7 @@ def main() -> int:
         f"Kursziel {c['withTarget']} · Ratings {c['withRatings']} · Schätzungen {c['withEstimates']} · "
         f"Quartalstermin {c['withEarningsDate']} · News {c['withNews']} (Schwere hoch {c['withNewsHigh']}) · "
         f"Historie ersetzt {c['withHistoryReplaced']} · Historie weggelassen {c['withHistoryDropped']} · "
-        f"mit Fehlern {c['withErrors']}")
+        f"Intraday {c.get('withIntraday', 0)} · mit Fehlern {c['withErrors']}")
     hc = meta.get("historyCheck") or {}
     if hc.get("replaced"):
         log("Kursreihe unbrauchbar, Ersatzreihe verwendet: "
