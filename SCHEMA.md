@@ -128,7 +128,7 @@ Neue Universumsfelder:
 | `open`, `dayHigh`, `dayLow` | number | Währung | Tagesspanne des letzten Handelstags |
 | `volume` | int | Stück | Volumen des letzten Handelstags |
 | `marketTime` | int | Unix-Sekunden | Zeitstempel des Kurses (Live-Stand) |
-| `intraday` | boolean (optional) | – | `true`, wenn `price` ein Live-Kurs aus einem angefangenen Handelstag ist (letzter Chart-Balken war ein Teilbalken und wurde nicht in `history` übernommen); fehlt = `false` |
+| `intraday` | boolean (optional) | – | `true`, wenn `price` ein Live-Kurs aus einem angefangenen Handelstag ist (letzter Chart-Balken war ein Teilbalken und wurde nicht in `history` übernommen). Teilbalken nur, wenn der Abrufzeitpunkt `now` im Handelsfenster liegt und der letzte Balken der heutige Tag in Börsenzeit ist (siehe Hinweise bei `history`); fehlt = `false` |
 | `intradayTime` | int (optional) | Unix-Sekunden | nur bei `intraday: true`: Zeitstempel des Live-Kurses (= `marketTime`) |
 | `week52High`, `week52Low` | number | Währung | 52-Wochen-Spanne |
 
@@ -164,17 +164,23 @@ val bars = (0 until h.getInt("n")).map { i ->
 ```
 
 Hinweise: Ein **angefangener Handelstag** (Teilkerze) wird seit SF-005 nicht
-mehr in `history` übernommen: Liegt `regularMarketTime` im laufenden
-Handelsfenster (`currentTradingPeriod.regular.start` ≤ `regularMarketTime` <
-`end`) und gehört der letzte Balken zu diesem Tag, endet `history` mit dem
-letzten vollständigen Schluss; der Live-Kurs steht dann nur in `price`
-(`intraday: true`, `intradayTime`). Ohne `currentTradingPeriod` gilt
-konservativ: letzter Balken am Tag von `regularMarketTime` (Börsenzeit,
-`gmtoffset`) und `regularMarketTime` nicht 00:00 UTC. Stooq-Ersatzreihen sind
-ausgenommen. Bei einem vollständigen letzten Tag heilt die High/Low-Korrektur
-weiter wie bisher (`high = max(o,h,l,c)`, `low = min(o,h,l,c)`), nie bei einem
+mehr in `history` übernommen. Ein Teilbalken liegt nur vor, wenn der
+Abrufzeitpunkt `now` im laufenden Handelsfenster liegt
+(`currentTradingPeriod.regular.start` ≤ `now` < `end`) und der letzte Balken
+der heutige Tag in Börsenzeit ist (`epoch_day(now, gmtoffset)`); zusätzlich
+muss `regularMarketTime` im Handelsfenster liegen
+(`start` ≤ `regularMarketTime` < `end`) und der letzte Balken zu diesem Tag
+gehören. Dann endet `history` mit dem letzten vollständigen Schluss; der
+Live-Kurs steht nur in `price` (`intraday: true`, `intradayTime`). Außerhalb
+des Handelsfensters, am Wochenende und an Feiertagen – etwa im 07:15-, 08:15-
+und 23:00-Lauf oder am Samstag, wenn Yahoo das Meta des letzten Handelstags
+liefert – bleibt der letzte Schluss ein voller Balken (`intraday: false`).
+Ohne `currentTradingPeriod` gilt konservativ: letzter Balken am heutigen Tag
+(Börsenzeit, `gmtoffset`), am Tag von `regularMarketTime` und
+`regularMarketTime` nicht 00:00 UTC. Stooq-Ersatzreihen sind ausgenommen.
+Bei einem vollständigen letzten Tag heilt die High/Low-Korrektur weiter wie
+bisher (`high = max(o,h,l,c)`, `low = min(o,l,h,c)`), nie bei einem
 angefangenen. `t` ist das Kalenderdatum der Börsensitzung.
-
 ### Kursreihen-Prüfung und Ersatzlinien (`historyCheck`, `historyFrom`)
 
 Jede Kursreihe wird vor der Ausgabe geprüft. Als **unbrauchbar** gilt sie, wenn
